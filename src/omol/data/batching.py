@@ -147,7 +147,7 @@ def collate(
     mid = np.full((rows, row_len), PAD_MOL, dtype=np.int64)
 
     mols = np.concatenate(plan)
-    rot = random_rotations(len(mols), rng) if rng is not None else None
+    rot = random_rotations(len(mols), rng) if rng is not None and len(mols) else None
     j = 0
     off = split.offsets
     for r, row in enumerate(plan):
@@ -200,6 +200,7 @@ class PackedBatches(torch.utils.data.IterableDataset):
         rotate: bool = True,
         start: int = 0,
         subset: np.ndarray | None = None,
+        drop_last: bool = True,
     ):
         self.path, self.rows, self.row_len = path, rows, row_len
         self.seed, self.epoch, self.rank, self.world_size = seed, epoch, rank, world_size
@@ -210,8 +211,10 @@ class PackedBatches(torch.utils.data.IterableDataset):
         if shuffle:
             idx = np.random.default_rng([seed, epoch]).permutation(idx)
         self.plan = plan_batches(split.natoms, idx, rows, row_len)
-        # Drop the ragged tail so every rank sees the same number of batches.
-        self.n_global = len(self.plan) - len(self.plan) % world_size
+        # Every rank must see the same number of batches (collectives in DDP/FSDP).
+        # Training drops the ragged tail; eval pads it with empty batches instead.
+        n = len(self.plan)
+        self.n_global = n - n % world_size if drop_last else -(-n // world_size) * world_size
 
     def __len__(self) -> int:
         return (self.n_global - self.start) // self.world_size
@@ -225,4 +228,5 @@ class PackedBatches(torch.utils.data.IterableDataset):
             if n % nw != wid:
                 continue
             rng = np.random.default_rng([self.seed, self.epoch, k, 1]) if self.rotate else None
-            yield collate(split, self.plan[k], self.row_len, self.force_scale, rng)
+            rows = self.plan[k] if k < len(self.plan) else [np.zeros(0, np.int64)] * self.rows
+            yield collate(split, rows, self.row_len, self.force_scale, rng)

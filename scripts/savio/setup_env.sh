@@ -10,7 +10,7 @@ if [ ! -x "$OMOL_ENV/bin/python" ]; then
 fi
 PY="$OMOL_ENV/bin/python"
 "$PY" -m pip install --upgrade pip
-"$PY" -m pip install -e '.[data,dev]'
+"$PY" -m pip install -e '.[data,dev,train]'
 "$PY" - <<'PYEOF'
 import sys, fairchem.core, omol, torch
 from fairchem.core.datasets import AseDBDataset

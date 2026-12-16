@@ -1,0 +1,15 @@
+# Tiny model, a few hundred steps: checks the whole pipeline end to end.
+model:
+  d_model: 128
+  n_layers: 2
+  head_dim: 32
+data:
+  micro_rows: 8
+  batch_rows: 16
+  val_molecules: 2000
+train:
+  run_dir: ${OMOL_SCRATCH}/runs/debug
+  max_steps: 200
+  log_every: 10
+  eval_every: 100
+  ckpt_every: 100

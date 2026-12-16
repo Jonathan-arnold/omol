@@ -37,6 +37,19 @@ bash scripts/savio/download.sh                  # -> $OMOL_RAW/{train_4M,val}
 sbatch scripts/savio/convert.sbatch            # reads $OMOL_RAW/{train_4M,val}, writes $OMOL_PACKED
 ```
 
+## Training
+
+```bash
+# On Savio (A40 node, DDP over both GPUs; resubmits itself at the time limit)
+sbatch scripts/savio/train.sbatch configs/debug.yaml
+sbatch scripts/savio/train.sbatch configs/debug.yaml --set train.parallel=fsdp --set train.run_dir='${OMOL_SCRATCH}/runs/debug-fsdp'
+```
+
+Configs are YAML (`src/omol/config.py` lists every field) with `--set key=value` overrides.
+Batch size is `data.batch_rows` (rows of 512 atom slots per optimizer step); `data.micro_rows`
+is the per-GPU memory knob, and gradient accumulation makes up the difference.
+Each run writes `config.yaml`, `info.json`, `metrics.jsonl` and `ckpt/` to `train.run_dir`.
+
 ## Development
 
 ```bash
