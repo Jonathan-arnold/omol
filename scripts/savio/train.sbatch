@@ -4,6 +4,7 @@
 #   sbatch --gres=gpu:A40:2 --cpus-per-task=16 scripts/savio/train.sbatch configs/x.yaml   # both GPUs of a node
 # The trainer checkpoints shortly before the time limit and this script resubmits
 # itself to continue (set REQUEUE=0 to disable). Runs resume from <run_dir>/ckpt.
+# 8 h is the ic_piml account maximum, so long runs chain several jobs.
 #SBATCH --job-name=omol-train
 #SBATCH --account=ic_piml
 #SBATCH --partition=savio3_gpu
@@ -12,7 +13,7 @@
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=8
-#SBATCH --time=8:00:00  # account maximum
+#SBATCH --time=8:00:00
 #SBATCH --output=logs/%x-%j.out
 set -uo pipefail
 cd "${SLURM_SUBMIT_DIR:-.}"
