@@ -3,11 +3,18 @@
 # Run from the repo root on a login node:  bash scripts/savio/setup_env.sh
 set -euo pipefail
 source scripts/savio/env.sh
+module load anaconda3
 mkdir -p "$OMOL_SCRATCH"
-if [ ! -d "$OMOL_ENV" ]; then
+if [ ! -x "$OMOL_ENV/bin/python" ]; then
   conda create -y -p "$OMOL_ENV" python=3.11
 fi
-source "$(conda info --base)/etc/profile.d/conda.sh"
-conda activate "$OMOL_ENV"
-pip install -e '.[data,dev]'
-python -c "import fairchem.core, huggingface_hub; print('ok')"
+PY="$OMOL_ENV/bin/python"
+"$PY" -m pip install --upgrade pip
+"$PY" -m pip install -e '.[data,dev]'
+"$PY" - <<'PYEOF'
+import sys, fairchem.core, huggingface_hub, omol, torch
+assert sys.prefix.startswith(__import__("os").environ["OMOL_ENV"]), sys.prefix
+for m in (omol, torch, fairchem.core):
+    assert m.__file__.startswith(sys.prefix), f"{m.__name__} loaded from {m.__file__}, not the env"
+print("ok:", sys.prefix, "torch", torch.__version__)
+PYEOF

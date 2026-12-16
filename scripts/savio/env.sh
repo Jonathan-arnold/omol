@@ -5,10 +5,11 @@ export OMOL_ENV="${OMOL_ENV:-$OMOL_SCRATCH/env}"          # conda env (too big f
 export OMOL_RAW="${OMOL_RAW:-$OMOL_SCRATCH/data/raw}"      # downloaded .aselmdb files
 export OMOL_PACKED="${OMOL_PACKED:-$OMOL_SCRATCH/data/packed}"
 export HF_HOME="${HF_HOME:-$OMOL_SCRATCH/hf_cache}"       # keep HF cache off $HOME
+export PYTHONNOUSERSITE=1                                  # never pick up packages from ~/.local
 
-module load anaconda3 2>/dev/null || true
-if [ -d "$OMOL_ENV" ]; then
-  # shellcheck disable=SC1091
-  source "$(conda info --base)/etc/profile.d/conda.sh"
-  conda activate "$OMOL_ENV"
+# Put the env first on PATH directly instead of relying on `conda activate`,
+# which does not work reliably in non-interactive shells (sbatch, bash script.sh).
+if [ -x "$OMOL_ENV/bin/python" ]; then
+  export PATH="$OMOL_ENV/bin:$PATH"
+  export CONDA_PREFIX="$OMOL_ENV"
 fi
