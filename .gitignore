@@ -7,10 +7,10 @@ venv/
 .ipynb_checkpoints/
 
 # Data, checkpoints, and run outputs (kept on Savio scratch, not in git)
-data/
-checkpoints/
-runs/
-outputs/
+/data/
+/checkpoints/
+/runs/
+/outputs/
 wandb/
 *.pt
 *.ckpt
@@ -19,8 +19,12 @@ wandb/
 
 # SLURM logs
 slurm-*.out
-logs/
+logs/*
+!logs/.gitkeep
 
 # Env / OS
 .env
 .DS_Store
+
+# Secrets
+*token*.txt
