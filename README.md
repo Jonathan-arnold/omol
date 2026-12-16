@@ -26,10 +26,12 @@ Read it with `omol.data.packed.PackedSplit`.
 
 ```bash
 git clone https://github.com/Jonathan-arnold/omol.git && cd omol
-bash scripts/savio/setup_env.sh                 # once: conda env in scratch
+bash scripts/savio/setup_env.sh                 # once: data env (fairchem, CPU) in scratch
+CUDA_TAG=cu126 bash scripts/savio/setup_train_env.sh   # once: training env; pick CUDA_TAG from the A40 driver
+sbatch scripts/savio/gpu_check.sbatch           # verify the training env on an A40
 
 # 1. Download (~39 GB, on the DTN: ssh dtn.brc.berkeley.edu, inside tmux). Public URLs, no login.
-source scripts/savio/env.sh
+source scripts/savio/env.sh data
 bash scripts/savio/download.sh --dry-run
 bash scripts/savio/download.sh                  # -> $OMOL_RAW/{train_4M,val}
 

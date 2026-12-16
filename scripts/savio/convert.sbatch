@@ -11,7 +11,7 @@
 #SBATCH --time=8:00:00
 #SBATCH --output=logs/%x-%j.out
 set -euo pipefail
-source scripts/savio/env.sh
+source scripts/savio/env.sh data
 TRAIN_SRC="${TRAIN_SRC:-$OMOL_RAW/train_4M}"
 VAL_SRC="${VAL_SRC:-$OMOL_RAW/val}"
 W="${SLURM_CPUS_PER_TASK:-32}"

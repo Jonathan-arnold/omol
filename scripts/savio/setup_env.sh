@@ -2,7 +2,7 @@
 # One-time: create the Python env in scratch and install this repo + data deps.
 # Run from the repo root on a login node:  bash scripts/savio/setup_env.sh
 set -euo pipefail
-source scripts/savio/env.sh
+source scripts/savio/env.sh data
 module load anaconda3
 mkdir -p "$OMOL_SCRATCH"
 if [ ! -x "$OMOL_ENV/bin/python" ]; then
@@ -10,7 +10,7 @@ if [ ! -x "$OMOL_ENV/bin/python" ]; then
 fi
 PY="$OMOL_ENV/bin/python"
 "$PY" -m pip install --upgrade pip
-"$PY" -m pip install -e '.[data,dev,train]'
+"$PY" -m pip install -e '.[data,dev]'
 "$PY" - <<'PYEOF'
 import sys, fairchem.core, omol, torch
 from fairchem.core.datasets import AseDBDataset

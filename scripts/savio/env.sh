@@ -1,15 +1,29 @@
-# Shared settings for Savio. Source this: `source scripts/savio/env.sh`
+# Shared settings for Savio. Source this from the repo root:
+#   source scripts/savio/env.sh          # data env (fairchem; download + conversion, CPU)
+#   source scripts/savio/env.sh train    # training env (torch built for the A40 driver; no fairchem)
 # Override any of these by exporting them before sourcing.
 export OMOL_SCRATCH="${OMOL_SCRATCH:-/global/scratch/users/$USER/omol}"
-export OMOL_ENV="${OMOL_ENV:-$OMOL_SCRATCH/env}"          # conda env (too big for $HOME quota)
+export OMOL_DATA_ENV="${OMOL_DATA_ENV:-$OMOL_SCRATCH/env}"
+export OMOL_TRAIN_ENV="${OMOL_TRAIN_ENV:-$OMOL_SCRATCH/env-train}"
 export OMOL_RAW="${OMOL_RAW:-$OMOL_SCRATCH/data/raw}"      # downloaded .aselmdb files
 export OMOL_PACKED="${OMOL_PACKED:-$OMOL_SCRATCH/data/packed}"
-export HF_HOME="${HF_HOME:-$OMOL_SCRATCH/hf_cache}"       # keep HF cache off $HOME
+export HF_HOME="${HF_HOME:-$OMOL_SCRATCH/hf_cache}"
+# torch.compile / Triton caches default to $HOME, which has a small quota.
+export TRITON_CACHE_DIR="${TRITON_CACHE_DIR:-$OMOL_SCRATCH/cache/triton}"
+export TORCHINDUCTOR_CACHE_DIR="${TORCHINDUCTOR_CACHE_DIR:-$OMOL_SCRATCH/cache/inductor}"
+export PIP_CACHE_DIR="${PIP_CACHE_DIR:-$OMOL_SCRATCH/cache/pip}"
 export PYTHONNOUSERSITE=1                                  # never pick up packages from ~/.local
 
+if [ "${1:-data}" = "train" ]; then
+  export OMOL_ENV="$OMOL_TRAIN_ENV"
+else
+  export OMOL_ENV="$OMOL_DATA_ENV"
+fi
 # Put the env first on PATH directly instead of relying on `conda activate`,
 # which does not work reliably in non-interactive shells (sbatch, bash script.sh).
 if [ -x "$OMOL_ENV/bin/python" ]; then
   export PATH="$OMOL_ENV/bin:$PATH"
   export CONDA_PREFIX="$OMOL_ENV"
+else
+  echo "env.sh: no env at $OMOL_ENV yet (run the matching setup script)" >&2
 fi

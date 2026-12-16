@@ -17,7 +17,7 @@
 #SBATCH --output=logs/%x-%j.out
 set -uo pipefail
 cd "${SLURM_SUBMIT_DIR:-.}"
-source scripts/savio/env.sh
+source scripts/savio/env.sh train
 
 # Leave MARGIN seconds before the time limit to write the checkpoint (raise for very large models).
 END=$(squeue -h -j "$SLURM_JOB_ID" -o %e)

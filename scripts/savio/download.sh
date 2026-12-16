@@ -5,5 +5,5 @@
 #   bash scripts/savio/download.sh --dry-run
 #   bash scripts/savio/download.sh
 set -euo pipefail
-source scripts/savio/env.sh
+source scripts/savio/env.sh data
 python -m omol.data.download --out "$OMOL_RAW" "$@"
