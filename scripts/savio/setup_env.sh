@@ -14,7 +14,10 @@ PY="$OMOL_ENV/bin/python"
 "$PY" - <<'PYEOF'
 import sys, fairchem.core, huggingface_hub, omol, torch
 assert sys.prefix.startswith(__import__("os").environ["OMOL_ENV"]), sys.prefix
-for m in (omol, torch, fairchem.core):
+import os
+for m in (torch, fairchem.core):
     assert m.__file__.startswith(sys.prefix), f"{m.__name__} loaded from {m.__file__}, not the env"
+# omol is an editable install, so it should load from this repo's src/.
+assert m.__file__ and omol.__file__.startswith(os.path.abspath("src")), f"omol loaded from {omol.__file__}"
 print("ok:", sys.prefix, "torch", torch.__version__)
 PYEOF
