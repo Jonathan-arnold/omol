@@ -18,6 +18,6 @@ import os
 for m in (torch, fairchem.core):
     assert m.__file__.startswith(sys.prefix), f"{m.__name__} loaded from {m.__file__}, not the env"
 # omol is an editable install, so it should load from this repo's src/.
-assert m.__file__ and omol.__file__.startswith(os.path.abspath("src")), f"omol loaded from {omol.__file__}"
+assert omol.__file__.startswith(os.path.abspath("src")), f"omol loaded from {omol.__file__}"
 print("ok:", sys.prefix, "torch", torch.__version__)
 PYEOF
