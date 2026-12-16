@@ -8,7 +8,7 @@
 #SBATCH --job-name=omol-train
 #SBATCH --account=ic_piml
 #SBATCH --partition=savio3_gpu
-#SBATCH --qos=a40_gpu3_normal
+#SBATCH --qos=a40_gpu3_ica
 #SBATCH --gres=gpu:A40:1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
