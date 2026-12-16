@@ -11,7 +11,7 @@ dependencies = ["numpy>=1.24"]
 
 [project.optional-dependencies]
 # Only needed on Savio for downloading / converting the raw .aselmdb files.
-data = ["huggingface_hub>=0.24", "fairchem-core>=2.0", "tqdm"]
+data = ["fairchem-core>=2.0"]
 dev = ["pytest", "ase"]
 
 [tool.setuptools.packages.find]

@@ -28,11 +28,10 @@ Read it with `omol.data.packed.PackedSplit`.
 git clone https://github.com/Jonathan-arnold/omol.git && cd omol
 bash scripts/savio/setup_env.sh                 # once: conda env in scratch
 
-# 1. Download (on the DTN: ssh dtn.brc.berkeley.edu). Needs the HF gate accepted + `hf auth login`.
+# 1. Download (~39 GB, on the DTN: ssh dtn.brc.berkeley.edu, inside tmux). Public URLs, no login.
 source scripts/savio/env.sh
-python -m omol.data.download --list             # find the 4M / val file names
-bash scripts/savio/download.sh --dry-run        # check patterns (override TRAIN_PATTERN / VAL_PATTERN)
-bash scripts/savio/download.sh
+bash scripts/savio/download.sh --dry-run
+bash scripts/savio/download.sh                  # -> $OMOL_RAW/{train_4M,val}
 
 # 2. Convert (compute node)
 TRAIN_SRC=$OMOL_RAW/<train dir> VAL_SRC=$OMOL_RAW/<val dir> \

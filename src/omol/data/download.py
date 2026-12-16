@@ -1,99 +1,115 @@
-"""Download OMol25 splits from the (gated) Hugging Face repo.
+"""Download and extract OMol25 splits from Meta's public file server.
 
-The exact file names live in the gated DATASET.md, so this script does not
-hard-code them. Workflow on Savio (ideally on the data transfer node):
+URLs are from DATASET.md in https://huggingface.co/facebook/OMol25 (OMol-0
+release, 2025-05-14). No login is needed. Run on Savio's data transfer node:
 
-    hf auth login                                   # once; token must have accepted the gate
-    python -m omol.data.download --list             # see what files exist
-    python -m omol.data.download --out $DATA/raw --include '*4M*' --include '*val*'
+    python -m omol.data.download --out $OMOL_RAW                 # train_4M + val
+    python -m omol.data.download --out $OMOL_RAW --splits val    # just one
 
-Any downloaded .tar / .tar.gz / .tgz archives are extracted in place.
+Downloads resume after interruption (HTTP Range), and each archive is
+extracted into <out>/<split>/ once fully downloaded.
 """
 
 from __future__ import annotations
 
 import argparse
-import fnmatch
+import shutil
 import tarfile
+import time
+import urllib.request
 from pathlib import Path
 
-REPO_ID = "facebook/OMol25"
-REPO_TYPE = "model"  # the OMol25 files are served from the model-type repo
+BASE = "https://dl.fbaipublicfiles.com/opencatalystproject/data/omol/250514"
+SPLITS = {
+    "train_4M": f"{BASE}/train_4M.tar.gz",  # 3,986,754 structures, ~19 GB
+    "val": f"{BASE}/val.tar.gz",  # 2,762,021 structures, ~20 GB
+}
+DEFAULT_SPLITS = ["train_4M", "val"]
 
 
-def list_files(repo_id: str = REPO_ID, repo_type: str = REPO_TYPE) -> list[tuple[str, int | None]]:
-    from huggingface_hub import HfApi
-    from huggingface_hub.hf_api import RepoFile
-
-    api = HfApi()
-    out = []
-    for entry in api.list_repo_tree(repo_id, repo_type=repo_type, recursive=True):
-        if isinstance(entry, RepoFile):
-            out.append((entry.path, entry.size))
-    return sorted(out)
+def _remote_size(url: str) -> int:
+    req = urllib.request.Request(url, method="HEAD")
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return int(r.headers["Content-Length"])
 
 
-def _fmt_size(n: int | None) -> str:
-    if n is None:
-        return "?"
-    for unit in ("B", "KB", "MB", "GB", "TB"):
-        if n < 1024:
-            return f"{n:.1f} {unit}"
-        n /= 1024
-    return f"{n:.1f} PB"
+def fetch(url: str, dest: Path, chunk: int = 16 << 20) -> None:
+    """Download url to dest, resuming a partial dest.part if present."""
+    total = _remote_size(url)
+    if dest.exists() and dest.stat().st_size == total:
+        print(f"already downloaded: {dest.name} ({total / 1e9:.1f} GB)")
+        return
+    part = dest.with_name(dest.name + ".part")
+    have = part.stat().st_size if part.exists() else 0
+    if have > total:
+        part.unlink()
+        have = 0
+
+    print(f"downloading {url}\n  -> {dest} ({total / 1e9:.1f} GB, resuming at {have / 1e9:.1f} GB)")
+    req = urllib.request.Request(url, headers={"Range": f"bytes={have}-"} if have else {})
+    t0, last = time.time(), 0.0
+    with urllib.request.urlopen(req, timeout=120) as r, open(part, "ab" if have else "wb") as f:
+        if have and r.status != 206:
+            raise RuntimeError(f"server ignored Range request (status {r.status}); delete {part} and retry")
+        got = have
+        while buf := r.read(chunk):
+            f.write(buf)
+            got += len(buf)
+            now = time.time()
+            if now - last > 30:
+                rate = (got - have) / (now - t0) / 1e6
+                print(f"  {got / 1e9:6.1f} / {total / 1e9:.1f} GB  {rate:6.1f} MB/s", flush=True)
+                last = now
+    if part.stat().st_size != total:
+        raise RuntimeError(f"{part}: got {part.stat().st_size} bytes, expected {total}; rerun to resume")
+    part.rename(dest)
 
 
-def _extract(archive: Path) -> None:
-    dest = archive.parent
-    marker = archive.with_name(archive.name + ".extracted")
+def extract(archive: Path, dest: Path) -> None:
+    marker = dest / ".extracted"
     if marker.exists():
-        print(f"already extracted: {archive.name}")
+        print(f"already extracted: {dest}")
         return
+    tmp = dest.with_name(dest.name + ".extracting")
+    if tmp.exists():
+        shutil.rmtree(tmp)
+    tmp.mkdir(parents=True)
     print(f"extracting {archive.name} -> {dest}")
-    with tarfile.open(archive) as tf:
-        tf.extractall(dest, filter="data")
+    with tarfile.open(archive, "r:gz") as tf:
+        tf.extractall(tmp, filter="data")
+    if dest.exists():
+        shutil.rmtree(dest)
+    tmp.rename(dest)
     marker.touch()
-
-
-def download(out: Path, include: list[str], extract: bool = True, dry_run: bool = False) -> None:
-    from huggingface_hub import hf_hub_download
-
-    files = list_files()
-    selected = [(p, s) for p, s in files if any(fnmatch.fnmatch(p, pat) for pat in include)]
-    if not selected:
-        raise SystemExit(f"No files match {include}. Run with --list to see available files.")
-
-    total = sum(s or 0 for _, s in selected)
-    print(f"{len(selected)} files, {_fmt_size(total)} total:")
-    for p, s in selected:
-        print(f"  {_fmt_size(s):>10}  {p}")
-    if dry_run:
-        return
-
-    out.mkdir(parents=True, exist_ok=True)
-    for path, _ in selected:
-        local = Path(hf_hub_download(REPO_ID, path, repo_type=REPO_TYPE, local_dir=out))
-        if extract and local.name.endswith((".tar", ".tar.gz", ".tgz")):
-            _extract(local)
-    print("done")
+    files = sorted(p for p in dest.rglob("*") if p.is_file() and p.name != ".extracted")
+    lmdbs = [p for p in files if p.suffix == ".aselmdb"]
+    print(f"  {len(files)} files, {len(lmdbs)} .aselmdb; dirs containing them:")
+    for d in sorted({p.parent for p in lmdbs}):
+        print(f"    {d}")
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--list", action="store_true", help="list files in the repo and exit")
-    ap.add_argument("--out", type=Path, help="download directory")
-    ap.add_argument("--include", action="append", default=[], help="glob on repo paths (repeatable)")
-    ap.add_argument("--no-extract", action="store_true", help="do not extract tar archives")
-    ap.add_argument("--dry-run", action="store_true", help="show what would be downloaded")
+    ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--splits", nargs="+", default=DEFAULT_SPLITS, choices=sorted(SPLITS))
+    ap.add_argument("--delete-archives", action="store_true", help="remove .tar.gz after extraction")
+    ap.add_argument("--dry-run", action="store_true", help="print sizes and exit")
     args = ap.parse_args()
 
-    if args.list:
-        for p, s in list_files():
-            print(f"{_fmt_size(s):>10}  {p}")
+    if args.dry_run:
+        for s in args.splits:
+            print(f"{s:10s} {_remote_size(SPLITS[s]) / 1e9:6.1f} GB  {SPLITS[s]}")
         return
-    if args.out is None or not args.include:
-        ap.error("--out and at least one --include are required (or use --list)")
-    download(args.out, args.include, extract=not args.no_extract, dry_run=args.dry_run)
+
+    archives = args.out / "archives"
+    archives.mkdir(parents=True, exist_ok=True)
+    for s in args.splits:
+        tgz = archives / f"{s}.tar.gz"
+        fetch(SPLITS[s], tgz)
+        extract(tgz, args.out / s)
+        if args.delete_archives:
+            tgz.unlink()
+    print("done")
 
 
 if __name__ == "__main__":

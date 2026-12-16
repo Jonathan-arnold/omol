@@ -12,7 +12,8 @@ PY="$OMOL_ENV/bin/python"
 "$PY" -m pip install --upgrade pip
 "$PY" -m pip install -e '.[data,dev]'
 "$PY" - <<'PYEOF'
-import sys, fairchem.core, huggingface_hub, omol, torch
+import sys, fairchem.core, omol, torch
+from fairchem.core.datasets import AseDBDataset
 assert sys.prefix.startswith(__import__("os").environ["OMOL_ENV"]), sys.prefix
 import os
 for m in (torch, fairchem.core):
