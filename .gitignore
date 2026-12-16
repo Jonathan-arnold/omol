@@ -8,6 +8,8 @@ venv/
 
 # Data, checkpoints, and run outputs (kept on Savio scratch, not in git)
 /data/
+/env/
+/hf_cache/
 /checkpoints/
 /runs/
 /outputs/
