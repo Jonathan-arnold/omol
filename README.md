@@ -34,8 +34,7 @@ bash scripts/savio/download.sh --dry-run
 bash scripts/savio/download.sh                  # -> $OMOL_RAW/{train_4M,val}
 
 # 2. Convert (compute node)
-TRAIN_SRC=$OMOL_RAW/<train dir> VAL_SRC=$OMOL_RAW/<val dir> \
-  sbatch --account=<fc_account> scripts/savio/convert.sbatch
+sbatch scripts/savio/convert.sbatch            # reads $OMOL_RAW/{train_4M,val}, writes $OMOL_PACKED
 ```
 
 ## Development

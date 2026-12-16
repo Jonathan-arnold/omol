@@ -47,14 +47,24 @@ class AtomsSource(Protocol):
     def get_atoms(self, idx: int): ...
 
 
+def resolve_src(src: str | Path) -> Path:
+    """Find the directory holding the .aselmdb files under src (tarballs may add a subfolder)."""
+    src = Path(src)
+    if src.is_file() or any(src.glob("*.aselmdb")):
+        return src
+    dirs = sorted({p.parent for p in src.rglob("*.aselmdb")})
+    if len(dirs) == 1:
+        return dirs[0]
+    if not dirs:
+        raise FileNotFoundError(f"no .aselmdb files under {src} (has the download finished extracting?)")
+    raise ValueError(f".aselmdb files in several directories under {src}; pass one explicitly: {dirs}")
+
+
 def open_source(src: str | Path) -> AtomsSource:
     """Open a directory (or single file) of .aselmdb files via fairchem."""
     from fairchem.core.datasets import AseDBDataset
 
-    src = Path(src)
-    if src.is_dir() and not any(src.glob("*.aselmdb")):
-        raise FileNotFoundError(f"no .aselmdb files directly in {src}")
-    return AseDBDataset({"src": str(src)})
+    return AseDBDataset({"src": str(resolve_src(src))})
 
 
 # ---------------------------------------------------------------- phase 1
@@ -238,6 +248,7 @@ def convert(
             n_chunks += 1
         n_mols = len(source)
     else:
+        src = resolve_src(src)
         n_mols = len(open_source(src))
         print(f"{src}: {n_mols:,} molecules")
         n_chunks = write_chunks(src, n_mols, chunk_dir, workers, chunk_size)

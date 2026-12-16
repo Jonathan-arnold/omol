@@ -61,3 +61,15 @@ def test_val_uses_train_normalization(tmp_path):
     meta = convert("fake", tmp_path / "val", workers=0, source=FakeSource(10, seed=2), stats_from=tmp_path / "train")
     train = PackedSplit(tmp_path / "train")
     assert meta["normalization"]["force_rms"] == train.force_rms
+
+
+def test_resolve_src_finds_nested_dir(tmp_path):
+    from omol.data.convert import resolve_src
+
+    nested = tmp_path / "train_4M" / "train_4M"
+    nested.mkdir(parents=True)
+    (nested / "data0000.aselmdb").touch()
+    assert resolve_src(tmp_path / "train_4M") == nested
+    assert resolve_src(nested) == nested
+    with pytest.raises(FileNotFoundError):
+        resolve_src(tmp_path / "train_4M" / "nothing_here")
