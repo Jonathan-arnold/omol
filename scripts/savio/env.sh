@@ -12,6 +12,8 @@ export HF_HOME="${HF_HOME:-$OMOL_SCRATCH/hf_cache}"
 export TRITON_CACHE_DIR="${TRITON_CACHE_DIR:-$OMOL_SCRATCH/cache/triton}"
 export TORCHINDUCTOR_CACHE_DIR="${TORCHINDUCTOR_CACHE_DIR:-$OMOL_SCRATCH/cache/inductor}"
 export PIP_CACHE_DIR="${PIP_CACHE_DIR:-$OMOL_SCRATCH/cache/pip}"
+# Pin Triton's floating-point fusion (its default changes in Triton 3.10) so kernel numerics stay fixed.
+export TRITON_DEFAULT_FP_FUSION="${TRITON_DEFAULT_FP_FUSION:-1}"
 export PYTHONNOUSERSITE=1                                  # never pick up packages from ~/.local
 
 if [ "${1:-data}" = "train" ]; then
