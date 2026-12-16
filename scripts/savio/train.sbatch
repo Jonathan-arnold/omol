@@ -1,18 +1,18 @@
 #!/bin/bash
-# Train on one Savio A40 node. Submit from the repo root:
+# Train on Savio A40s (default: 1 GPU). Submit from the repo root:
 #   sbatch scripts/savio/train.sbatch configs/debug.yaml [--set key=value ...]
-#   sbatch --gres=gpu:A40:1 --cpus-per-task=8 scripts/savio/train.sbatch configs/x.yaml   # single GPU
+#   sbatch --gres=gpu:A40:2 --cpus-per-task=16 scripts/savio/train.sbatch configs/x.yaml   # both GPUs of a node
 # The trainer checkpoints shortly before the time limit and this script resubmits
 # itself to continue (set REQUEUE=0 to disable). Runs resume from <run_dir>/ckpt.
 #SBATCH --job-name=omol-train
 #SBATCH --account=ic_piml
 #SBATCH --partition=savio3_gpu
 #SBATCH --qos=a40_gpu3_normal
-#SBATCH --gres=gpu:A40:2
+#SBATCH --gres=gpu:A40:1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
-#SBATCH --cpus-per-task=16
-#SBATCH --time=24:00:00
+#SBATCH --cpus-per-task=8
+#SBATCH --time=8:00:00  # account maximum
 #SBATCH --output=logs/%x-%j.out
 set -uo pipefail
 cd "${SLURM_SUBMIT_DIR:-.}"

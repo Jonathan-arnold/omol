@@ -40,9 +40,9 @@ sbatch scripts/savio/convert.sbatch            # reads $OMOL_RAW/{train_4M,val},
 ## Training
 
 ```bash
-# On Savio (A40 node, DDP over both GPUs; resubmits itself at the time limit)
+# On Savio (1 A40 by default, 8 h jobs; checkpoints and resubmits itself at the time limit)
 sbatch scripts/savio/train.sbatch configs/debug.yaml
-sbatch scripts/savio/train.sbatch configs/debug.yaml --set train.parallel=fsdp --set train.run_dir='${OMOL_SCRATCH}/runs/debug-fsdp'
+sbatch --gres=gpu:A40:2 --cpus-per-task=16 scripts/savio/train.sbatch configs/debug.yaml --set train.parallel=fsdp --set train.run_dir='${OMOL_SCRATCH}/runs/debug-fsdp'
 ```
 
 Configs are YAML (`src/omol/config.py` lists every field) with `--set key=value` overrides.
