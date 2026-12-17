@@ -312,6 +312,8 @@ def train(cfg: Config) -> None:
                         id=run_dir.name, resume="allow")
 
     def emit(rec: dict):
+        # torchao's 8-bit AdamW keeps lr as a tensor, so get_last_lr() returns tensors; log plain numbers.
+        rec.update({k: v.item() for k, v in rec.items() if isinstance(v, torch.Tensor)})
         if d.main:
             log.write(json.dumps(rec) + "\n")
             log.flush()
@@ -376,7 +378,7 @@ def train(cfg: Config) -> None:
                 dt = time.time() - t_last
                 rec = {
                     "step": step, "epoch": state["epoch"] + state["batch"] / max(1, ds.n_global),
-                    "lr": sched.get_last_lr()[0],
+                    "lr": float(sched.get_last_lr()[0]),
                     "train/force_l2_mev": (loss_acc[0] / loss_acc[1]).item() * force_rms * 1000,
                     "grad_norm": float(gnorm), "loss_scale": scaler.get_scale() if scaler.is_enabled() else 1.0,
                     "atoms_per_s": atoms_since / dt,
