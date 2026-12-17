@@ -27,6 +27,6 @@ def test_train_deadline_resume(tmp_path, monkeypatch):
     assert info["resumed_from"]["step"] == 1 and info["accum"] == 2
     recs = [json.loads(l) for l in (tmp_path / "run/metrics.jsonl").read_text().splitlines()]
     assert recs[-1]["step"] == 6 and "val/force_l2_mev" in recs[-1]
-    train = [r for r in recs if "train/force_mae_mev" in r]
-    assert train and all(0 < r["train/force_mae_mev"] <= r["train/force_l2_mev"] for r in train)
+    logged = [r for r in recs if "train/force_mae_mev" in r]
+    assert logged and all(0 < r["train/force_mae_mev"] <= r["train/force_l2_mev"] for r in logged)
     assert (tmp_path / "run/DONE").exists()
