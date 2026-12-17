@@ -9,7 +9,7 @@ data:
   micro_rows: 64
   batch_rows: 64
 optim:
-  lr: 3.0e-4
+  lr: 3.0e-3  # best of the 2M sweep (3e-4, 1e-3, 3e-3, 1e-2, 3e-2)
   warmup_frac: 0.05
 train:
   run_dir: ${OMOL_SCRATCH}/runs/2m
