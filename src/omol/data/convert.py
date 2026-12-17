@@ -14,7 +14,7 @@ Conversion runs in two phases so it parallelizes and can resume:
   1. workers each convert a contiguous index range into a chunk .npz in <out>/_chunks
   2. chunks are concatenated into the final arrays, then stats are computed
 
-Usage (on Savio, see scripts/savio/convert.sh):
+Usage (on the cluster, see scripts/<cluster>/convert.sbatch):
 
     python -m omol.data.convert --src $DATA/raw/<split dir> --out $DATA/packed/train_4M --workers 32
     python -m omol.data.convert --src $DATA/raw/<val dir>   --out $DATA/packed/val --workers 32 \

@@ -22,27 +22,36 @@ Raw `.aselmdb` files are converted once into packed, memory-mappable NumPy array
 The data stays in host memory (mmap / page cache); only batches go to the GPU.
 Read it with `omol.data.packed.PackedSplit`.
 
-### On Savio
+### On a cluster (Savio or Lawrencium)
+
+Scripts are split by cluster. `scripts/<cluster>/` holds the Slurm jobs (account, partition, QoS,
+GPU type) and `env.sh` (paths, conda module); `scripts/common/` holds everything shared, and its
+setup and download scripts take the cluster name as their first argument. Both clusters use the same
+scratch layout (`$OMOL_SCRATCH`, default `/global/scratch/users/$USER/omol`). The Lawrencium Slurm
+settings are unverified placeholders: set `--account` and check the partition, QoS and GPU type
+in `scripts/lawrencium/*.sbatch` before submitting.
 
 ```bash
+C=savio                                          # or: C=lawrencium
 git clone https://github.com/Jonathan-arnold/omol.git && cd omol
-bash scripts/savio/setup_env.sh                 # once: data env (fairchem, CPU) in scratch
-CUDA_TAG=cu132 TORCH_VERSION=2.15.0 TORCHAO_VERSION=0.18.0 bash scripts/savio/setup_train_env.sh  # once: training env (verified on A40s)
-sbatch scripts/savio/gpu_check.sbatch           # verify the training env on an A40
+bash scripts/common/setup_env.sh $C              # once: data env (fairchem, CPU) in scratch
+CUDA_TAG=cu132 TORCH_VERSION=2.15.0 TORCHAO_VERSION=0.18.0 bash scripts/common/setup_train_env.sh $C  # once: training env (verified on Savio A40s)
+sbatch scripts/$C/gpu_check.sbatch               # verify the training env on a GPU
 
-# 1. Download (~39 GB, on the DTN: ssh dtn.brc.berkeley.edu, inside tmux). Public URLs, no login.
-source scripts/savio/env.sh data
-bash scripts/savio/download.sh --dry-run
-bash scripts/savio/download.sh                  # -> $OMOL_RAW/{train_4M,val}
+# 1. Download (~39 GB, on the data transfer node, inside tmux; Savio: ssh dtn.brc.berkeley.edu). Public URLs, no login.
+bash scripts/common/download.sh $C --dry-run
+bash scripts/common/download.sh $C               # -> $OMOL_RAW/{train_4M,val}
 
 # 2. Convert (compute node)
-sbatch scripts/savio/convert.sbatch            # reads $OMOL_RAW/{train_4M,val}, writes $OMOL_PACKED
+sbatch scripts/$C/convert.sbatch                 # reads $OMOL_RAW/{train_4M,val}, writes $OMOL_PACKED
 ```
+
+To use the envs interactively: `source scripts/$C/env.sh data` (or `train`).
 
 ## Training
 
 ```bash
-# On Savio (1 A40 by default, 8 h jobs; checkpoints and resubmits itself at the time limit)
+# 1 A40 by default, 8 h jobs; checkpoints and resubmits itself at the time limit
 sbatch scripts/savio/train.sbatch configs/debug.yaml
 sbatch --gres=gpu:A40:2 --cpus-per-task=16 scripts/savio/train.sbatch configs/debug.yaml --set train.parallel=fsdp --set train.run_dir='${OMOL_SCRATCH}/runs/debug-fsdp'
 ```

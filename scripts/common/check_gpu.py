@@ -1,6 +1,6 @@
 """Check that the training env works on this GPU. Each check reports PASS/FAIL and the run continues.
 
-    python scripts/check_gpu.py
+    python scripts/common/check_gpu.py
 """
 
 import sys

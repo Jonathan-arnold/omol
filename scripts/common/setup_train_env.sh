@@ -1,18 +1,17 @@
 #!/bin/bash
 # Create the training env: torch + torchao from the PyTorch index for a chosen CUDA build.
-# Pick CUDA_TAG from the A40 nodes' driver (nvidia-smi "CUDA Version" is the newest it supports):
-#   driver CUDA 13.x -> cu130 ; 12.8+ -> cu128 ; 12.6+ -> cu126 ; older 12.x -> cu126 usually still works
-#   (CUDA minor-version compatibility), but verify with scripts/savio/gpu_check.sbatch.
-# Verified 2026-12-16 on driver 580.196.11 (CUDA 13.0): torch 2.15.0+cu132, torchao 0.18.0, all GPU checks pass:
-#   CUDA_TAG=cu132 TORCH_VERSION=2.15.0 TORCHAO_VERSION=0.18.0 bash scripts/savio/setup_train_env.sh
-# Run from the repo root on a login node:
-#   CUDA_TAG=cu126 bash scripts/savio/setup_train_env.sh
-#   CUDA_TAG=cu126 TORCH_VERSION=2.8.0 bash scripts/savio/setup_train_env.sh   # pin a torch version
-# Set FRESH=1 to delete and rebuild an existing env.
+# Pick CUDA_TAG from the GPU nodes' driver (nvidia-smi "CUDA Version" is the newest it supports):
+#   driver CUDA 13.x -> cu130 or newer ; 12.8+ -> cu128 ; 12.6+ -> cu126
+#   then verify with: sbatch scripts/<cluster>/gpu_check.sbatch
+# Verified on Savio 2026-12-16 (driver 580.196.11, CUDA 13.0): torch 2.15.0+cu132, torchao 0.18.0, all checks pass:
+#   CUDA_TAG=cu132 TORCH_VERSION=2.15.0 TORCHAO_VERSION=0.18.0 bash scripts/common/setup_train_env.sh savio
+# Run from the repo root on a login node. Set FRESH=1 to delete and rebuild an existing env.
+# Writes scripts/<cluster>/train-env.lock.txt; commit it to record the working env.
 set -euo pipefail
-: "${CUDA_TAG:?set CUDA_TAG (e.g. cu126) to match the GPU driver; see header}"
-source scripts/savio/env.sh train || true
-module load anaconda3
+source scripts/common/cluster.sh
+: "${CUDA_TAG:?set CUDA_TAG (e.g. cu132) to match the GPU driver; see header}"
+source "scripts/$OMOL_CLUSTER_ARG/env.sh" train || true
+module load "$OMOL_CONDA_MODULE"
 INDEX="https://download.pytorch.org/whl/$CUDA_TAG"
 
 if [ "${FRESH:-0}" = 1 ] && [ -d "$OMOL_TRAIN_ENV" ]; then
@@ -38,6 +37,7 @@ try:
 except ImportError:
     pass
 PYEOF
-"$PY" -m pip freeze --exclude-editable > scripts/savio/train-env.lock.txt
-echo "wrote scripts/savio/train-env.lock.txt (commit it to record the working env)"
-echo "next: sbatch scripts/savio/gpu_check.sbatch"
+LOCK="scripts/$OMOL_CLUSTER_ARG/train-env.lock.txt"
+"$PY" -m pip freeze --exclude-editable > "$LOCK"
+echo "wrote $LOCK (commit it to record the working env)"
+echo "next: sbatch scripts/$OMOL_CLUSTER_ARG/gpu_check.sbatch"

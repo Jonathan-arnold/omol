@@ -14,7 +14,4 @@
 set -uo pipefail
 cd "${SLURM_SUBMIT_DIR:-.}"
 source scripts/savio/env.sh train
-echo "host $(hostname)"
-nvidia-smi
-which gcc cc 2>&1; gcc --version 2>&1 | head -1
-python scripts/check_gpu.py
+source scripts/common/gpu_check_job.sh

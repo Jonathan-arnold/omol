@@ -5,7 +5,7 @@ Multi-GPU:          torchrun --nproc_per_node=2 -m omol.train configs/base.yaml 
 
 Resumes automatically from <run_dir>/ckpt if present. If OMOL_DEADLINE (unix
 time) is set, it checkpoints and exits with code 3 once that time passes, so the
-launcher can requeue; scripts/savio/train.sbatch sets it from the job's end time.
+launcher can requeue; scripts/<cluster>/train.sbatch sets it from the job's end time.
 SIGTERM / SIGUSR1 trigger the same checkpoint-and-exit.
 """
 
@@ -68,7 +68,7 @@ class Dist:
 def expand(p: str) -> str:
     out = os.path.expandvars(p)
     if "$" in out:
-        raise ValueError(f"unexpanded variable in path {p!r}; source scripts/savio/env.sh or set it")
+        raise ValueError(f"unexpanded variable in path {p!r}; source scripts/<cluster>/env.sh or set it")
     return out
 
 
