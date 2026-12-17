@@ -1,20 +1,23 @@
 #!/bin/bash
-# UNVERIFIED Lawrencium settings: set --account (and check partition, QoS and GPU type) before submitting.
-# Train on Lawrencium A40s (default: 1 GPU). Submit from the repo root:
+# Train on a Lawrencium H200 (es2, low-priority QoS). Submit from the repo root:
 #   sbatch scripts/lawrencium/train.sbatch configs/debug.yaml [--set key=value ...]
-#   sbatch --gres=gpu:A40:2 --cpus-per-task=16 scripts/lawrencium/train.sbatch configs/x.yaml   # both GPUs of a node
 # The trainer checkpoints shortly before the time limit and the job resubmits itself
 # to continue (set REQUEUE=0 to disable). Runs resume from <run_dir>/ckpt.
+# es_lowprio jobs can be preempted at any time. --requeue lets Slurm put a preempted job back
+# in the queue; it restarts from the last checkpoint, so work since then (train.ckpt_every steps)
+# is lost. Lower ckpt_every for long steps.
 #SBATCH --job-name=omol-train
-#SBATCH --account=CHANGEME
-#SBATCH --partition=es1
-#SBATCH --qos=es_normal
-#SBATCH --gres=gpu:A40:1
+#SBATCH --account=lr_ninjaone
+#SBATCH --partition=es2
+#SBATCH --qos=es_lowprio
+#SBATCH --gres=gpu:H200:1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=8
 #SBATCH --time=8:00:00
 #SBATCH --output=logs/%x-%j.out
+#SBATCH --open-mode=append
+#SBATCH --requeue
 set -uo pipefail
 cd "${SLURM_SUBMIT_DIR:-.}"
 source scripts/lawrencium/env.sh train

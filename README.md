@@ -27,9 +27,10 @@ Read it with `omol.data.packed.PackedSplit`.
 Scripts are split by cluster. `scripts/<cluster>/` holds the Slurm jobs (account, partition, QoS,
 GPU type) and `env.sh` (paths, conda module); `scripts/common/` holds everything shared, and its
 setup and download scripts take the cluster name as their first argument. Both clusters use the same
-scratch layout (`$OMOL_SCRATCH`, default `/global/scratch/users/$USER/omol`). The Lawrencium Slurm
-settings are unverified placeholders: set `--account` and check the partition, QoS and GPU type
-in `scripts/lawrencium/*.sbatch` before submitting.
+scratch layout (`$OMOL_SCRATCH`, default `/global/scratch/users/$USER/omol`). On Lawrencium everything runs on the low-priority QoS under `lr_ninjaone`: training and the GPU
+check on one H200 (`es2`, `es_lowprio`), conversion on `lr4` (`lr_lowprio`). Low-priority jobs can be
+preempted; the Lawrencium jobs use `--requeue`, so Slurm restarts them and they resume from the last
+checkpoint (training) or the finished chunks (conversion).
 
 ```bash
 C=savio                                          # or: C=lawrencium
@@ -51,8 +52,9 @@ To use the envs interactively: `source scripts/$C/env.sh data` (or `train`).
 ## Training
 
 ```bash
-# 1 A40 by default, 8 h jobs; checkpoints and resubmits itself at the time limit
+# Savio: 1 A40 by default; Lawrencium: 1 H200. 8 h jobs; checkpoints and resubmits itself at the time limit
 sbatch scripts/savio/train.sbatch configs/debug.yaml
+sbatch scripts/lawrencium/train.sbatch configs/debug.yaml
 sbatch --gres=gpu:A40:2 --cpus-per-task=16 scripts/savio/train.sbatch configs/debug.yaml --set train.parallel=fsdp --set train.run_dir='${OMOL_SCRATCH}/runs/debug-fsdp'
 ```
 
