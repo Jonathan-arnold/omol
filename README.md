@@ -28,7 +28,7 @@ Scripts are split by cluster. `scripts/<cluster>/` holds the Slurm jobs (account
 GPU type) and `env.sh` (paths, conda module); `scripts/common/` holds everything shared, and its
 setup and download scripts take the cluster name as their first argument. Both clusters use the same
 scratch layout (`$OMOL_SCRATCH`, default `/global/scratch/users/$USER/omol`). On Lawrencium everything runs on the low-priority QoS under `lr_ninjaone`: training and the GPU
-check on one H200 (`es2`, `es_lowprio`), conversion on `lr4` (`lr_lowprio`). Low-priority jobs can be
+check on one H200 (`es2`, `es_lowprio`), conversion on `lr5` (`lr_lowprio`). Low-priority jobs can be
 preempted; the Lawrencium jobs use `--requeue`, so Slurm restarts them and they resume from the last
 checkpoint (training) or the finished chunks (conversion).
 

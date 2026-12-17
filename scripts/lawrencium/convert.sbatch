@@ -4,7 +4,7 @@
 # Low-priority QoS: if preempted, Slurm requeues it and conversion resumes from finished chunks.
 #SBATCH --job-name=omol-convert
 #SBATCH --account=lr_ninjaone
-#SBATCH --partition=lr4
+#SBATCH --partition=lr5
 #SBATCH --qos=lr_lowprio
 #SBATCH --nodes=1
 #SBATCH --cpus-per-task=24
