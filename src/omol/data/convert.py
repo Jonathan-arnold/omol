@@ -14,6 +14,9 @@ Conversion runs in two phases so it parallelizes and can resume:
   1. workers each convert a contiguous index range into a chunk .npz in <out>/_chunks
   2. chunks are concatenated into the final arrays, then stats are computed
 
+Rerunning on a finished split skips the conversion and only adds stats missing from
+meta.json (e.g. pos_rms, added after the first conversions).
+
 Usage (on the cluster, see scripts/<cluster>/convert.sbatch):
 
     python -m omol.data.convert --src $DATA/raw/<split dir> --out $DATA/packed/train_4M --workers 32
@@ -187,6 +190,28 @@ def assemble(chunk_dir: Path, n_chunks: int, out: Path) -> None:
     np.save(out / "offsets.npy", offsets)
 
 
+def position_stats(out: Path, block_mols: int = 200_000) -> dict:
+    """RMS of molecule-centered coordinates, per component (Angstrom). Streams whole molecules."""
+    pos = np.load(out / "positions.npy", mmap_mode="r")
+    offsets = np.load(out / "offsets.npy")
+    n_mols = len(offsets) - 1
+    sum_sq = 0.0
+    max_r = 0.0
+    for m0 in range(0, n_mols, block_mols):
+        m1 = min(m0 + block_mols, n_mols)
+        a0, a1 = int(offsets[m0]), int(offsets[m1])
+        p = np.asarray(pos[a0:a1], dtype=np.float64)
+        starts = offsets[m0:m1] - a0
+        counts = np.diff(offsets[m0 : m1 + 1])
+        mean = np.add.reduceat(p, starts, axis=0) / counts[:, None]
+        p -= np.repeat(mean, counts, axis=0)
+        sq = (p * p).sum(1)
+        sum_sq += float(sq.sum())
+        max_r = max(max_r, float(np.sqrt(sq.max())))
+    n_atoms = int(offsets[-1])
+    return {"pos_rms": float(np.sqrt(sum_sq / (3 * n_atoms))), "pos_max_radius": max_r}
+
+
 def compute_stats(out: Path, block: int = 10_000_000) -> dict:
     """Force normalization stats and dataset summaries, streamed in blocks."""
     z = np.load(out / "atomic_numbers.npy", mmap_mode="r")
@@ -221,6 +246,7 @@ def compute_stats(out: Path, block: int = 10_000_000) -> dict:
         "force_mean": (sum_f / n).tolist(),
         "force_rms": float(np.sqrt(sum_f2 / (3 * n))),  # per-component RMS, eV/A
         "force_max_abs": max_abs,
+        **position_stats(out),
         "element_counts": {int(k): int(v) for k, v in enumerate(z_counts) if v},
         "charge_values": {int(k): int(v) for k, v in zip(*np.unique(charge, return_counts=True))},
         "spin_values": {int(k): int(v) for k, v in zip(*np.unique(spin, return_counts=True))},
@@ -236,7 +262,13 @@ def convert(
     chunk_size: int = CHUNK_SIZE,
     source: AtomsSource | None = None,
 ) -> dict:
-    """Full pipeline. `source` overrides open_source (tests); it forces workers=0."""
+    """Full pipeline. `source` overrides open_source (tests); it forces workers=0.
+
+    If `out` already holds a finished conversion (meta.json is written last), the raw data is
+    not read again; only stats missing from meta.json are computed and added.
+    """
+    if (out / "meta.json").exists():
+        return update_stats(out, stats_from)
     out.mkdir(parents=True, exist_ok=True)
     chunk_dir = out / "_chunks"
 
@@ -264,17 +296,43 @@ def convert(
         "dtypes": {k: np.dtype(v).name for k, v in {**ATOM_ARRAYS, **MOL_ARRAYS, "offsets": np.int64}.items()},
         "stats": stats,
     }
-    if stats_from is not None:
-        # Normalization must come from the training split; record which one.
-        train_meta = json.loads((stats_from / "meta.json").read_text())
-        meta["normalization"] = {"from": str(stats_from), "force_rms": train_meta["stats"]["force_rms"]}
-    else:
-        meta["normalization"] = {"from": "self", "force_rms": stats["force_rms"]}
+    meta["normalization"] = normalization(stats, stats_from)
     (out / "meta.json").write_text(json.dumps(meta, indent=2))
 
     if not keep_chunks:
         shutil.rmtree(chunk_dir)
-    print(json.dumps({k: stats[k] for k in ("n_molecules", "n_atoms", "natoms", "force_rms")}, indent=2))
+    print(json.dumps({k: stats[k] for k in ("n_molecules", "n_atoms", "natoms", "force_rms", "pos_rms")}, indent=2))
+    return meta
+
+
+NORM_KEYS = ("force_rms", "pos_rms")
+
+
+def normalization(stats: dict, stats_from: Path | None) -> dict:
+    """Normalization constants. They must come from the training split; record which one."""
+    if stats_from is None:
+        return {"from": "self", **{k: stats[k] for k in NORM_KEYS}}
+    train_stats = json.loads((stats_from / "meta.json").read_text())["stats"]
+    missing = [k for k in NORM_KEYS if k not in train_stats]
+    if missing:
+        raise KeyError(f"{stats_from}/meta.json lacks {missing}; rerun the conversion on the training split first")
+    return {"from": str(stats_from), **{k: train_stats[k] for k in NORM_KEYS}}
+
+
+def update_stats(out: Path, stats_from: Path | None = None) -> dict:
+    """Add stats introduced after a split was converted, without reading the raw data again."""
+    meta_path = out / "meta.json"
+    meta = json.loads(meta_path.read_text())
+    if "pos_rms" not in meta["stats"]:
+        print(f"{out}: already converted; computing coordinate stats")
+        meta["stats"].update(position_stats(out))
+    else:
+        print(f"{out}: already converted, stats up to date")
+    meta["normalization"] = normalization(meta["stats"], stats_from)
+    tmp = meta_path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(meta, indent=2))
+    os.replace(tmp, meta_path)
+    print(json.dumps(meta["normalization"], indent=2))
     return meta
 
 

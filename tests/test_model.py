@@ -44,6 +44,8 @@ def test_collate_layout(split_path):
     np.testing.assert_array_equal(b.atomic_numbers[0, :n].numpy(), split[first].atomic_numbers)
     np.testing.assert_allclose(b.forces[0, :n].numpy() * split.force_rms, split[first].forces, rtol=1e-5)
     np.testing.assert_allclose(b.positions[0, :n].numpy().mean(0), 0, atol=1e-5)
+    c = collate(split, plan[0], 128, split.force_rms, rng=None, pos_scale=2.5)
+    np.testing.assert_allclose(c.positions.numpy() * 2.5, b.positions.numpy(), rtol=1e-5, atol=1e-6)
     assert b.n_atoms == int((b.mol_id != PAD_MOL).sum())
     assert (b.atomic_numbers[b.mol_id == PAD_MOL] == 0).all()
 
@@ -137,3 +139,15 @@ def test_loss_and_backward(split_path):
     assert torch.isfinite(loss)
     assert all(p.grad is not None for p in model.parameters() if p.requires_grad)
     assert count_params(model) < count_params(model, non_embedding=False)
+
+
+def test_position_embedding_runs_in_fp32_under_autocast():
+    cfg = ModelConfig(d_model=64, n_layers=1, head_dim=32, attn_impl="sdpa")
+    model = ForceTransformer(cfg)
+    seen = {}
+    model.pos.register_forward_hook(lambda m, i, o: seen.update(dtype=o.dtype))
+    B, L = 1, 8
+    with torch.autocast("cpu", dtype=torch.bfloat16):
+        model(torch.ones(B, L, dtype=torch.long), torch.randn(B, L, 3) * 10, torch.full((B, L), 16),
+              torch.ones(B, L, dtype=torch.long), torch.zeros(B, L, dtype=torch.long))
+    assert seen["dtype"] == torch.float32

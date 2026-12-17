@@ -137,7 +137,7 @@ class ForceTransformer(nn.Module):
         for b in self.blocks:
             nn.init.normal_(b.attn.out.weight, std=std / math.sqrt(2 * self.cfg.n_layers))
             nn.init.normal_(b.mlp.down.weight, std=std / math.sqrt(2 * self.cfg.n_layers))
-        # Coordinates are O(1-10) Angstrom; keep their initial contribution comparable to the embeddings.
+        # Coordinates arrive divided by the training set's coordinate RMS, so they are O(1) like the embeddings.
         nn.init.normal_(self.pos.weight, std=std)
         nn.init.zeros_(self.head.weight)
 
@@ -156,7 +156,11 @@ class ForceTransformer(nn.Module):
     def forward(self, atomic_numbers, positions, charge, spin, mol_id, mask=None) -> torch.Tensor:
         if mask is None:
             mask = self.build_mask(mol_id)
-        x = self.elem(atomic_numbers) + self.pos(positions.to(self.pos.weight.dtype))
+        # Position embedding in fp32 with autocast off: in fp16 a 10 A coordinate is only resolved to
+        # ~0.008 A, which would put a floor of tens of meV/A under the force error for large molecules.
+        with torch.autocast(device_type=positions.device.type, enabled=False):
+            p = self.pos(positions.float())
+        x = self.elem(atomic_numbers) + p
         x = x + self.charge(charge) + self.spin(spin)
         for blk in self.blocks:
             if self.cfg.checkpoint and self.training:

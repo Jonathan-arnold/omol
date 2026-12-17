@@ -52,3 +52,14 @@ class PackedSplit:
     @property
     def force_rms(self) -> float:
         return float(self.meta["normalization"]["force_rms"])
+
+    @property
+    def pos_rms(self) -> float:
+        """Per-component RMS of molecule-centered coordinates (Angstrom), from the training split."""
+        try:
+            return float(self.meta["normalization"]["pos_rms"])
+        except KeyError:
+            raise KeyError(
+                f"{self.path}/meta.json has no pos_rms; rerun omol.data.convert on this split "
+                "(it skips the conversion and only adds the missing stats)"
+            ) from None

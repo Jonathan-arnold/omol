@@ -105,7 +105,7 @@ def random_rotations(n: int, rng: np.random.Generator) -> np.ndarray:
 @dataclass
 class Batch:
     atomic_numbers: torch.Tensor  # int64 [B, L], 0 = pad
-    positions: torch.Tensor  # float32 [B, L, 3], centered per molecule
+    positions: torch.Tensor  # float32 [B, L, 3], centered per molecule, divided by pos_rms
     forces: torch.Tensor  # float32 [B, L, 3], normalized by force_rms
     charge: torch.Tensor  # int64 [B, L], per-atom copy of molecule charge + CHARGE_OFFSET
     spin: torch.Tensor  # int64 [B, L], per-atom copy of spin multiplicity
@@ -136,8 +136,10 @@ def collate(
     row_len: int,
     force_scale: float,
     rng: np.random.Generator | None,
+    pos_scale: float = 1.0,
 ) -> Batch:
-    """Materialize one planned batch. If rng is given, apply a random rotation per molecule."""
+    """Materialize one planned batch. If rng is given, apply a random rotation per molecule.
+    Positions are centered per molecule and divided by pos_scale; forces are divided by force_scale."""
     rows = len(plan)
     z = np.zeros((rows, row_len), dtype=np.int64)
     pos = np.zeros((rows, row_len, 3), dtype=np.float32)
@@ -161,7 +163,7 @@ def collate(
             if rot is not None:
                 p, f = p @ rot[j].T, f @ rot[j].T
             z[r, c : c + k] = split.atomic_numbers[a:b]
-            pos[r, c : c + k] = p
+            pos[r, c : c + k] = p / pos_scale
             frc[r, c : c + k] = f / force_scale
             q[r, c : c + k] = int(split.charge[m]) + CHARGE_OFFSET
             s[r, c : c + k] = int(split.spin[m])
@@ -207,6 +209,7 @@ class PackedBatches(torch.utils.data.IterableDataset):
         self.shuffle, self.rotate, self.start = shuffle, rotate, start
         split = PackedSplit(path)
         self.force_scale = split.force_rms
+        self.pos_scale = split.pos_rms
         idx = np.arange(len(split)) if subset is None else np.asarray(subset)
         if shuffle:
             idx = np.random.default_rng([seed, epoch]).permutation(idx)
@@ -229,4 +232,4 @@ class PackedBatches(torch.utils.data.IterableDataset):
                 continue
             rng = np.random.default_rng([self.seed, self.epoch, k, 1]) if self.rotate else None
             rows = self.plan[k] if k < len(self.plan) else [np.zeros(0, np.int64)] * self.rows
-            yield collate(split, rows, self.row_len, self.force_scale, rng)
+            yield collate(split, rows, self.row_len, self.force_scale, rng, self.pos_scale)

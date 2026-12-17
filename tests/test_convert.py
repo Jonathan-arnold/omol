@@ -73,3 +73,45 @@ def test_resolve_src_finds_nested_dir(tmp_path):
     assert resolve_src(nested) == nested
     with pytest.raises(FileNotFoundError):
         resolve_src(tmp_path / "train_4M" / "nothing_here")
+
+
+def _centered_rms(mols):
+    p = np.concatenate([a.get_positions() - a.get_positions().mean(0) for a in mols])
+    return np.sqrt((p**2).mean())
+
+
+def test_pos_rms_is_molecule_centered(tmp_path):
+    src = FakeSource(40, seed=3)
+    for a in src.mols:  # shift each molecule far from the origin; centering must remove it
+        f = a.get_forces()
+        a.positions += np.random.default_rng(len(a)).normal(size=3) * 100
+        a.calc = SinglePointCalculator(a, forces=f)
+    convert("fake", tmp_path, workers=0, chunk_size=7, source=src)
+    assert PackedSplit(tmp_path).pos_rms == pytest.approx(_centered_rms(src.mols), rel=1e-5)
+
+
+class ExplodingSource(FakeSource):
+    def get_atoms(self, i):
+        raise AssertionError("raw data read on a rerun")
+
+
+def test_rerun_adds_missing_stats_without_reconverting(tmp_path):
+    import json
+
+    train_src = FakeSource(30, seed=1)
+    convert("fake", tmp_path / "train", workers=0, source=train_src)
+    convert("fake", tmp_path / "val", workers=0, source=FakeSource(10, seed=2), stats_from=tmp_path / "train")
+    # Simulate splits converted before pos_rms existed.
+    for split in ("train", "val"):
+        p = tmp_path / split / "meta.json"
+        meta = json.loads(p.read_text())
+        meta["stats"].pop("pos_rms"), meta["stats"].pop("pos_max_radius"), meta["normalization"].pop("pos_rms")
+        p.write_text(json.dumps(meta))
+    with pytest.raises(KeyError, match="pos_rms"):
+        PackedSplit(tmp_path / "train").pos_rms
+
+    convert("fake", tmp_path / "train", workers=0, source=ExplodingSource(1))
+    convert("fake", tmp_path / "val", workers=0, source=ExplodingSource(1), stats_from=tmp_path / "train")
+    train, val = PackedSplit(tmp_path / "train"), PackedSplit(tmp_path / "val")
+    assert train.pos_rms == pytest.approx(_centered_rms(train_src.mols), rel=1e-5)
+    assert val.pos_rms == train.pos_rms and val.force_rms == train.force_rms

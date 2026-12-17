@@ -82,6 +82,8 @@ def build_model(cfg: Config, d: Dist):
         mp = MixedPrecisionPolicy(param_dtype=dtype, reduce_dtype=torch.float32)
         for blk in model.blocks:
             fully_shard(blk, mp_policy=mp)
+        # The position embedding stays fp32 (see ForceTransformer.forward).
+        fully_shard(model.pos, mp_policy=MixedPrecisionPolicy(param_dtype=torch.float32, reduce_dtype=torch.float32))
         fully_shard(model, mp_policy=mp)
     if cfg.train.compile and d.device.type == "cuda":
         for blk in raw.blocks:
