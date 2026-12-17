@@ -11,7 +11,7 @@ set -euo pipefail
 source scripts/common/cluster.sh
 : "${CUDA_TAG:?set CUDA_TAG (e.g. cu132) to match the GPU driver; see header}"
 source "scripts/$OMOL_CLUSTER_ARG/env.sh" train || true
-module load "$OMOL_CONDA_MODULE"
+load_conda
 INDEX="https://download.pytorch.org/whl/$CUDA_TAG"
 
 if [ "${FRESH:-0}" = 1 ] && [ -d "$OMOL_TRAIN_ENV" ]; then

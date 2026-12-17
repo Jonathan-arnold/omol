@@ -4,7 +4,7 @@
 set -euo pipefail
 source scripts/common/cluster.sh
 source "scripts/$OMOL_CLUSTER_ARG/env.sh" data
-module load "$OMOL_CONDA_MODULE"
+load_conda
 mkdir -p "$OMOL_SCRATCH"
 if [ ! -x "$OMOL_ENV/bin/python" ]; then
   conda create -y -p "$OMOL_ENV" python=3.11

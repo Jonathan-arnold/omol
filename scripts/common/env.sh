@@ -4,7 +4,7 @@
 #   source scripts/lawrencium/env.sh train   # training env (torch built for the GPU driver; no fairchem)
 # Override any of these by exporting them before sourcing.
 : "${OMOL_CLUSTER:?source scripts/<cluster>/env.sh, not scripts/common/env.sh}"
-export OMOL_SCRATCH="${OMOL_SCRATCH:-/global/scratch/users/$USER/omol}"
+: "${OMOL_SCRATCH:?set by scripts/<cluster>/env.sh}"
 export OMOL_DATA_ENV="${OMOL_DATA_ENV:-$OMOL_SCRATCH/env}"
 export OMOL_TRAIN_ENV="${OMOL_TRAIN_ENV:-$OMOL_SCRATCH/env-train}"
 export OMOL_RAW="${OMOL_RAW:-$OMOL_SCRATCH/data/raw}"      # downloaded .aselmdb files
