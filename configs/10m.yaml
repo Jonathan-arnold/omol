@@ -1,0 +1,18 @@
+# ~10.6M non-embedding params: width 384 x 6 layers. One epoch of train_4M (~6.7k steps at 64 rows/step).
+# Peak LR 3e-3 was best at 2M; sweep with --set optim.lr=... and a matching train.run_dir.
+#   sbatch --time=1:00:00 scripts/lawrencium/train.sbatch configs/10m.yaml
+model:
+  d_model: 384
+  n_layers: 6
+  head_dim: 64
+data:
+  micro_rows: 64
+  batch_rows: 64
+optim:
+  lr: 3.0e-3
+  warmup_frac: 0.05
+train:
+  run_dir: ${OMOL_SCRATCH}/runs/10m
+  epochs: 1
+  eval_every: 500
+  ckpt_every: 500
