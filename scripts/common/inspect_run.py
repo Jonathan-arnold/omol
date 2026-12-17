@@ -58,10 +58,22 @@ def inspect(run: Path, rows: int = 8) -> None:
 
     mask = model.build_mask(b.mol_id)
     line = []
+    print("per block: attn/mlp output RMS | residual RMS | share of residual that is the same for every atom |"
+          " top-3 |dims| as multiple of residual RMS | norm gain max (norm1/norm2)")
     for i, blk in enumerate(model.blocks):
-        x = blk(x, mask)
-        line.append(f"L{i}={rms(x, real):.3g}")
-    print("residual RMS after each block:  " + "  ".join(line))
+        a = blk.attn(blk.norm1(x), mask)
+        x = x + a
+        m = blk.mlp(blk.norm2(x))
+        x = x + m
+        xr = x[real].float()
+        r = xr.pow(2).mean().sqrt()
+        common = xr.mean(0).pow(2).mean().sqrt() / r  # input-independent offset vs. total
+        dim_rms = xr.pow(2).mean(0).sqrt()
+        top = torch.topk(dim_rms, 3)
+        tops = ",".join(f"d{j}:{v / r:.0f}x" for v, j in zip(top.values.tolist(), top.indices.tolist()))
+        print(f"  L{i}: attn={rms(a, real):.3g} mlp={rms(m, real):.3g} | resid={r:.3g} | common={common:.3f} |"
+              f" {tops} | gains {blk.norm1.weight.abs().max():.3g}/{blk.norm2.weight.abs().max():.3g}")
+    print(f"final norm gain max={model.norm.weight.abs().max():.3g}")
 
     out = model(b.atomic_numbers, b.positions, b.charge, b.spin, b.mol_id)
     # Same atoms, randomly displaced by 0.1 x pos_rms: a geometry-blind model gives the same output.
