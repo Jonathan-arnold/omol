@@ -1,6 +1,10 @@
 #!/bin/bash
 # Train on a Lawrencium H200 (es2, low-priority QoS). Submit from the repo root:
 #   sbatch scripts/lawrencium/train.sbatch configs/debug.yaml [--set key=value ...]
+# Default GPU is one H200 on es2. To use an H100 instead, override the GPU request on the command line
+# (add --partition=<name> if the H100s are in another partition; see: sinfo -o "%P %G" | grep -i h100):
+#   sbatch --gres=gpu:H100:1 scripts/lawrencium/train.sbatch configs/2m.yaml
+# H100s have 80 GB, so very large models may need a smaller data.micro_rows than on the H200 (141 GB).
 # The trainer checkpoints shortly before the time limit and the job resubmits itself
 # to continue (set REQUEUE=0 to disable). Runs resume from <run_dir>/ckpt.
 # es_lowprio jobs can be preempted at any time. --requeue lets Slurm put a preempted job back

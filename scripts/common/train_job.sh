@@ -1,4 +1,4 @@
-# Body of scripts/<cluster>/train.sbatch, sourced after the cluster's env.sh (OMOL_CLUSTER, OMOL_GPU_TYPE set).
+# Body of scripts/<cluster>/train.sbatch, sourced after the cluster's env.sh (OMOL_CLUSTER set).
 # Leave MARGIN seconds before the time limit to write the checkpoint (raise for very large models).
 END=$(squeue -h -j "$SLURM_JOB_ID" -o %e)
 export OMOL_DEADLINE=$(( $(date -d "$END" +%s) - ${MARGIN:-900} ))
@@ -28,8 +28,13 @@ wait $!
 code=$?
 if [ "$code" -eq 3 ] && [ "${REQUEUE:-1}" = 1 ]; then
   echo "time limit reached; resubmitting"
-  sbatch --gres="gpu:$OMOL_GPU_TYPE:$NGPU" --cpus-per-task="$SLURM_CPUS_PER_TASK" \
-    --time="$(squeue -h -j "$SLURM_JOB_ID" -o %l)" "scripts/$OMOL_CLUSTER/train.sbatch" "$@"
+  # Resubmit with this job's own partition, QoS and GPU request, so command-line overrides
+  # (e.g. --gres=gpu:H100:1 --partition=...) carry through the whole chain of jobs.
+  GRES=$(squeue -h -j "$SLURM_JOB_ID" -o %b | sed -E 's#^gres[/:]##')
+  [ -n "$GRES" ] && [ "$GRES" != "N/A" ] || GRES="gpu:$OMOL_GPU_TYPE:$NGPU"
+  sbatch --gres="$GRES" --partition="$SLURM_JOB_PARTITION" --qos="$(squeue -h -j "$SLURM_JOB_ID" -o %q)" \
+    --cpus-per-task="$SLURM_CPUS_PER_TASK" --time="$(squeue -h -j "$SLURM_JOB_ID" -o %l)" \
+    "scripts/$OMOL_CLUSTER/train.sbatch" "$@"
   exit 0
 fi
 exit "$code"
