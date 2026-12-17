@@ -37,7 +37,8 @@ class OptimConfig:
     weight_decay: float = 0.01  # applied to matrices only (not norms / embeddings)
     grad_clip: float = 1.0
     schedule: str = "cosine"  # cosine | wsd (warmup-stable-decay)
-    warmup_steps: int = 1000
+    warmup_frac: float = 0.05  # linear warmup over this fraction of total steps
+    warmup_steps: int = 0  # >0 overrides warmup_frac with a fixed step count
     decay_frac: float = 0.2  # wsd only: fraction of steps in the final linear decay
 
 

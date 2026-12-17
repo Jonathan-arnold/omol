@@ -110,14 +110,20 @@ def build_optimizer(cfg: Config, raw: ForceTransformer):
     raise ValueError(f"unknown optimizer {o.name}")
 
 
+def warmup_steps(cfg: Config, total_steps: int) -> int:
+    o = cfg.optim
+    return o.warmup_steps if o.warmup_steps > 0 else round(o.warmup_frac * total_steps)
+
+
 def lr_lambda(cfg: Config, total_steps: int):
     o = cfg.optim
+    warmup = warmup_steps(cfg, total_steps)
 
     def f(step: int) -> float:
-        if step < o.warmup_steps:
-            return (step + 1) / o.warmup_steps
+        if step < warmup:
+            return (step + 1) / warmup
         if o.schedule == "cosine":
-            t = min(1.0, (step - o.warmup_steps) / max(1, total_steps - o.warmup_steps))
+            t = min(1.0, (step - warmup) / max(1, total_steps - warmup))
             return o.min_lr_ratio + (1 - o.min_lr_ratio) * 0.5 * (1 + math.cos(math.pi * t))
         if o.schedule == "wsd":
             decay_start = total_steps - int(o.decay_frac * total_steps)
@@ -290,7 +296,8 @@ def train(cfg: Config) -> None:
         info = {
             "params_non_embedding": n_params, "params_total": count_params(raw, non_embedding=False),
             "world": d.world, "accum": accum, "atoms_slots_per_step": D.batch_rows * D.row_len,
-            "steps_per_epoch": steps_per_epoch, "total_steps": total_steps, "resumed_from": state,
+            "steps_per_epoch": steps_per_epoch, "total_steps": total_steps,
+            "warmup_steps": warmup_steps(cfg, total_steps), "resumed_from": state,
         }
         print(json.dumps(info, indent=2), flush=True)
         (run_dir / "info.json").write_text(json.dumps(info, indent=2))
