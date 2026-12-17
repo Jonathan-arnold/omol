@@ -6,12 +6,22 @@ if [ -z "$OMOL_CLUSTER_ARG" ] || [ ! -f "scripts/$OMOL_CLUSTER_ARG/env.sh" ]; th
   exit 2
 fi
 
-# Load conda via the module system. Data transfer nodes (dtn, lrc-xfer) have no modules:
-# run the setup scripts on a login node instead.
+# Make `conda` available. Uses the cluster's module (OMOL_CONDA_MODULE) if set and loadable;
+# otherwise installs Miniforge once into $OMOL_SCRATCH/miniforge3 (no module system needed).
 load_conda() {
-  if ! module load "$OMOL_CONDA_MODULE" 2>/dev/null || ! command -v conda >/dev/null; then
-    echo "could not 'module load $OMOL_CONDA_MODULE' on $(hostname)." >&2
-    echo "Run the setup scripts on a login node, not a data transfer node (dtn / lrc-xfer)." >&2
-    exit 1
+  if [ -n "${OMOL_CONDA_MODULE:-}" ] && module load "$OMOL_CONDA_MODULE" 2>/dev/null \
+     && command -v conda >/dev/null; then
+    return
   fi
+  local mf="$OMOL_SCRATCH/miniforge3"
+  if [ ! -x "$mf/bin/conda" ]; then
+    echo "no conda module; installing Miniforge into $mf"
+    local inst="$OMOL_SCRATCH/miniforge-installer.sh"
+    mkdir -p "$OMOL_SCRATCH"
+    curl -fsSL -o "$inst" \
+      "https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-$(uname)-$(uname -m).sh"
+    bash "$inst" -b -p "$mf"
+    rm -f "$inst"
+  fi
+  export PATH="$mf/bin:$PATH"
 }
