@@ -331,7 +331,7 @@ def train(cfg: Config) -> None:
     force_rms = first.force_scale
     model.train()
     step = state["step"]
-    t_last, atoms_since = time.time(), 0
+    t_last, atoms_since, data_wait = time.time(), 0, 0.0
     loss_acc = torch.zeros(3, dtype=torch.float64, device=d.device)  # [sum L2 err, sum |component err|, atoms] since last log
 
     while step < total_steps:
@@ -341,11 +341,13 @@ def train(cfg: Config) -> None:
         it = iter(loader)
         while step < total_steps:
             micro: list[Batch] = []
+            t_wait = time.perf_counter()
             for _ in range(accum):
                 b = next(it, None)
                 if b is None:
                     break
                 micro.append(b)
+            data_wait += time.perf_counter() - t_wait
             if len(micro) < accum:  # epoch exhausted; drop partial step
                 break
 
@@ -385,6 +387,8 @@ def train(cfg: Config) -> None:
                     "train/force_mae_mev": (loss_acc[1] / (3 * loss_acc[2])).item() * force_rms * 1000,
                     "grad_norm": float(gnorm), "loss_scale": scaler.get_scale() if scaler.is_enabled() else 1.0,
                     "atoms_per_s": atoms_since / dt,
+                    # Fraction of wall time spent waiting for the data loader (near 1 = input-bound).
+                    "data_wait_frac": data_wait / dt,
                     "tflops": 6 * n_params * atoms_since / dt / 1e12,
                 }
                 if d.device.type == "cuda":
@@ -395,7 +399,7 @@ def train(cfg: Config) -> None:
                 if not math.isfinite(rec["train/force_l2_mev"]):
                     raise FloatingPointError(f"non-finite loss at step {step}")
                 loss_acc.zero_()
-                t_last, atoms_since = time.time(), 0
+                t_last, atoms_since, data_wait = time.time(), 0, 0.0
 
             if step % cfg.train.eval_every == 0 or step == total_steps:
                 rec = {"step": step, **evaluate(cfg, d, model, rotate=False)}
