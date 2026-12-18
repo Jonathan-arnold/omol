@@ -60,11 +60,22 @@ class TrainConfig:
 
 
 @dataclass
+class RolloutConfig:
+    """Energy-conservation loss: one velocity-Verlet step under the model's own forces, penalizing the
+    change in H = V + K per molecule, where V is the model's potential head (never fit to energies)."""
+    weight: float = 0.0  # lambda; 0 disables the loss (and the potential head)
+    temperature: float = 300.0  # K, Maxwell-Boltzmann initial velocities
+    dt: float = 0.5  # fs
+    every: int = 1  # apply on every k-th optimizer step
+
+
+@dataclass
 class Config:
     model: ModelConfig = field(default_factory=ModelConfig)
     data: DataConfig = field(default_factory=DataConfig)
     optim: OptimConfig = field(default_factory=OptimConfig)
     train: TrainConfig = field(default_factory=TrainConfig)
+    rollout: RolloutConfig = field(default_factory=RolloutConfig)
 
     def to_dict(self) -> dict:
         return dataclasses.asdict(self)
@@ -78,7 +89,8 @@ def _build(cls, d: dict):
     kw = {}
     for k, v in d.items():
         t = names[k].type
-        sub = {"ModelConfig": ModelConfig, "DataConfig": DataConfig, "OptimConfig": OptimConfig, "TrainConfig": TrainConfig}
+        sub = {"ModelConfig": ModelConfig, "DataConfig": DataConfig, "OptimConfig": OptimConfig, "TrainConfig": TrainConfig,
+               "RolloutConfig": RolloutConfig}
         if isinstance(v, dict) and isinstance(t, str) and t in sub:
             v = _build(sub[t], v)
         elif isinstance(v, list):
@@ -103,4 +115,7 @@ def load_config(path: str | Path | None = None, overrides: list[str] = ()) -> Co
         for p in parents:
             node = node.setdefault(p, {})
         node[leaf] = yaml.safe_load(val)
-    return _build(Config, d)
+    cfg = _build(Config, d)
+    if cfg.rollout.weight > 0:
+        cfg.model.energy_head = True
+    return cfg

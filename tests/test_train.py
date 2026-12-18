@@ -30,3 +30,23 @@ def test_train_deadline_resume(tmp_path, monkeypatch):
     logged = [r for r in recs if "train/force_mae_mev" in r]
     assert logged and all(0 < r["train/force_mae_mev"] <= r["train/force_l2_mev"] for r in logged)
     assert (tmp_path / "run/DONE").exists()
+
+
+def test_train_with_rollout_loss(tmp_path, monkeypatch):
+    convert("fake", tmp_path / "packed/train_4M", workers=0, source=FakeSource(200, seed=1))
+    convert("fake", tmp_path / "packed/val", workers=0, source=FakeSource(50, seed=2), stats_from=tmp_path / "packed/train_4M")
+    monkeypatch.setenv("OMOL_PACKED", str(tmp_path / "packed"))
+    cfg = load_config("configs/debug.yaml", [
+        f"train.run_dir={tmp_path}/run", "model.attn_impl=sdpa", "train.precision=fp32", "train.compile=false",
+        "data.num_workers=0", "optim.name=adamw", "train.max_steps=4", "train.log_every=2", "train.eval_every=4",
+        "optim.warmup_steps=1", "data.micro_rows=2", "data.batch_rows=4", "data.row_len=128",
+        "rollout.weight=0.1",
+    ])
+    assert cfg.model.energy_head
+    train(cfg)
+    recs = [json.loads(l) for l in (tmp_path / "run/metrics.jsonl").read_text().splitlines()]
+    logged = [r for r in recs if "train/rollout_dH_rms_mev" in r]
+    assert logged and all(r["train/rollout_dK_rms_mev"] > 0 for r in logged)
+    final = recs[-1]
+    assert final["step"] == 4 and final["val/rollout_dK_rms_mev"] > 0
+    assert final["val/rollout_fp16_err_mev"] < 1e-3  # fp32 run: the "fp16" pass is identical
