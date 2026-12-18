@@ -31,7 +31,6 @@ class ModelConfig:
     attn_impl: str = "flex"  # "flex" (block-sparse, CUDA) or "sdpa" (dense mask, any device)
     checkpoint: bool = False  # activation checkpointing per block
     init_std: float = 0.02
-    energy_head: bool = False  # per-atom scalar potential head (training-time rollout loss only)
 
     @property
     def n_heads(self) -> int:
@@ -127,9 +126,6 @@ class ForceTransformer(nn.Module):
         self.blocks = nn.ModuleList(Block(cfg) for _ in range(cfg.n_layers))
         self.norm = RMSNorm(d)
         self.head = nn.Linear(d, 3, bias=False)
-        # Optional per-atom potential V_i; the molecule's potential is the sum over its atoms. It is not
-        # trained on energies, only through the rollout loss (omol.rollout) against the model's own forces.
-        self.energy = nn.Linear(d, 1, bias=False) if cfg.energy_head else None
         self.reset_parameters()
 
     def reset_parameters(self) -> None:
@@ -144,8 +140,6 @@ class ForceTransformer(nn.Module):
         # Coordinates arrive divided by the training set's coordinate RMS, so they are O(1) like the embeddings.
         nn.init.normal_(self.pos.weight, std=std)
         nn.init.zeros_(self.head.weight)
-        if self.energy is not None:
-            nn.init.zeros_(self.energy.weight)
 
     def build_mask(self, mol_id: torch.Tensor):
         """Attention mask: atoms attend only within their molecule (pads attend to pads)."""
@@ -159,9 +153,7 @@ class ForceTransformer(nn.Module):
             return create_block_mask(same_mol, B, None, L, L, device=mol_id.device)
         return (mol_id[:, None, :, None] == mol_id[:, None, None, :])  # [B, 1, L, L] bool
 
-    def forward(self, atomic_numbers, positions, charge, spin, mol_id, mask=None, return_energy: bool = False):
-        """Forces [B, L, 3] in units of force_rms; with return_energy also per-atom potential [B, L]
-        (fp32, zero on pads) in units of force_rms * pos_rms."""
+    def forward(self, atomic_numbers, positions, charge, spin, mol_id, mask=None) -> torch.Tensor:
         if mask is None:
             mask = self.build_mask(mol_id)
         # Position embedding in fp32 with autocast off: in fp16 a 10 A coordinate is only resolved to
@@ -175,14 +167,7 @@ class ForceTransformer(nn.Module):
                 x = checkpoint(blk, x, mask, use_reentrant=False)
             else:
                 x = blk(x, mask)
-        h = self.norm(x)
-        forces = self.head(h).float()  # [B, L, 3], in units of force_rms
-        if not return_energy:
-            return forces
-        # fp32: the rollout loss takes differences of potentials from two nearby geometries.
-        with torch.autocast(device_type=h.device.type, enabled=False):
-            e = self.energy(h.float()).squeeze(-1) * (mol_id >= 0)
-        return forces, e
+        return self.head(self.norm(x)).float()  # [B, L, 3], in units of force_rms
 
 
 def count_params(model: nn.Module, non_embedding: bool = True) -> int:

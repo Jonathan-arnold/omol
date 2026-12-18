@@ -30,7 +30,6 @@ from omol.config import Config, load_config
 from omol.data.batching import Batch, PackedBatches
 from omol.data.packed import PackedSplit
 from omol.model import ForceTransformer, count_params, force_loss
-from omol.rollout import consistency_scale, verlet_energy_change
 
 EXIT_REQUEUE = 3
 DTYPES = {"fp16": torch.float16, "bf16": torch.bfloat16, "fp32": torch.float32}
@@ -84,33 +83,14 @@ def build_model(cfg: Config, d: Dist):
         for blk in model.blocks:
             fully_shard(blk, mp_policy=mp)
         # The position embedding stays fp32 (see ForceTransformer.forward).
-        fp32 = MixedPrecisionPolicy(param_dtype=torch.float32, reduce_dtype=torch.float32)
-        fully_shard(model.pos, mp_policy=fp32)
-        if model.energy is not None:
-            fully_shard(model.energy, mp_policy=fp32)  # potential head stays fp32 (rollout loss)
+        fully_shard(model.pos, mp_policy=MixedPrecisionPolicy(param_dtype=torch.float32, reduce_dtype=torch.float32))
         fully_shard(model, mp_policy=mp)
     if cfg.train.compile and d.device.type == "cuda":
         for blk in raw.blocks:
             blk.compile(dynamic=False)
     if cfg.train.parallel == "ddp" and d.world > 1:
-        if cfg.rollout.weight > 0:
-            raise NotImplementedError("rollout loss runs two forwards per backward; use train.parallel=fsdp on >1 GPU")
         model = torch.nn.parallel.DistributedDataParallel(model, device_ids=[d.local_rank])
     return model, raw
-
-
-def rollout_terms(cfg, model, raw, b, mask, pred, energy, force_rms, pos_rms, generator=None) -> dict:
-    """Per-molecule energy change (eV) over one Verlet step, from the model outputs at b.positions."""
-    e_scale = force_rms * pos_rms  # model potential units -> eV
-
-    def forward(pos_angstrom):
-        f, e = model(b.atomic_numbers, pos_angstrom / pos_rms, b.charge, b.spin, b.mol_id, mask=mask, return_energy=True)
-        return f * force_rms, e * e_scale
-
-    return verlet_energy_change(
-        forward, b.atomic_numbers, b.positions * pos_rms, b.mol_id, pred * force_rms, energy * e_scale,
-        cfg.rollout.temperature, cfg.rollout.dt, generator,
-    )
 
 
 def build_optimizer(cfg: Config, raw: ForceTransformer):
@@ -249,7 +229,7 @@ def load_checkpoint(cfg, d, model, raw, opt, sched, scaler) -> dict | None:
 
 
 @torch.no_grad()
-def evaluate(cfg, d, model, raw, rotate: bool) -> dict:
+def evaluate(cfg, d, model, rotate: bool) -> dict:
     val = PackedSplit(expand(cfg.data.val))
     subset = None
     if cfg.data.val_molecules and cfg.data.val_molecules < len(val):
@@ -260,34 +240,14 @@ def evaluate(cfg, d, model, raw, rotate: bool) -> dict:
     )
     # Normalize with the training split's force_rms (val meta records the same value).
     scale = ds.force_scale
-    use_rollout = cfg.rollout.weight > 0
-    gen = torch.Generator(device=d.device)
-    # [sum dH^2, sum dK^2, molecules, fp16-vs-fp32 sum (dH16 - dH32)^2, molecules in that check]
-    rsums = torch.zeros(5, dtype=torch.float64, device=d.device)
     loader = torch.utils.data.DataLoader(ds, batch_size=None, num_workers=min(2, cfg.data.num_workers),
                                          pin_memory=d.device.type == "cuda")
     model.eval()
     sums = torch.zeros(3, dtype=torch.float64, device=d.device)  # [sum L2 err, sum |component err|, n_atoms]
-    for k, b in enumerate(loader):
+    for b in loader:
         b = b.to(d.device)
-        if use_rollout and b.n_atoms:
-            mask = raw.build_mask(b.mol_id)
-            gen.manual_seed(cfg.data.val_seed * 100_003 + k * d.world + d.rank)
-            with autocast(cfg, d):
-                pred, energy = model(b.atomic_numbers, b.positions, b.charge, b.spin, b.mol_id, mask=mask, return_energy=True)
-                ro = rollout_terms(cfg, model, raw, b, mask, pred, energy, scale, ds.pos_scale, gen)
-            rsums[0] += ro["dH"].double().pow(2).sum()
-            rsums[1] += ro["dK"].double().pow(2).sum()
-            rsums[2] += len(ro["dH"])
-            if k == 0:  # numerical noise floor: the same step with the whole model in fp32
-                gen.manual_seed(cfg.data.val_seed * 100_003 + k * d.world + d.rank)
-                p32, e32 = model(b.atomic_numbers, b.positions, b.charge, b.spin, b.mol_id, mask=mask, return_energy=True)
-                ro32 = rollout_terms(cfg, model, raw, b, mask, p32, e32, scale, ds.pos_scale, gen)
-                rsums[3] += (ro["dH"] - ro32["dH"]).double().pow(2).sum()
-                rsums[4] += len(ro["dH"])
-        else:
-            with autocast(cfg, d):
-                pred = model(b.atomic_numbers, b.positions, b.charge, b.spin, b.mol_id)
+        with autocast(cfg, d):
+            pred = model(b.atomic_numbers, b.positions, b.charge, b.spin, b.mol_id)
         real = (b.mol_id >= 0).unsqueeze(-1)
         diff = (pred - b.forces) * real
         sums[0] += torch.linalg.vector_norm(diff, dim=-1).sum().double()
@@ -298,13 +258,7 @@ def evaluate(cfg, d, model, raw, rotate: bool) -> dict:
     n = sums[2].item()
     mev = scale * 1000  # normalized units -> meV/A
     tag = "val_rot" if rotate else "val"
-    out = {f"{tag}/force_l2_mev": sums[0].item() / n * mev, f"{tag}/force_mae_mev": sums[1].item() / (3 * n) * mev, f"{tag}/n_atoms": n}
-    if use_rollout:
-        d.all_reduce(rsums)
-        out[f"{tag}/rollout_dH_rms_mev"] = math.sqrt(rsums[0].item() / max(1, rsums[2].item())) * 1000
-        out[f"{tag}/rollout_dK_rms_mev"] = math.sqrt(rsums[1].item() / max(1, rsums[2].item())) * 1000
-        out[f"{tag}/rollout_fp16_err_mev"] = math.sqrt(rsums[3].item() / max(1, rsums[4].item())) * 1000
-    return out
+    return {f"{tag}/force_l2_mev": sums[0].item() / n * mev, f"{tag}/force_mae_mev": sums[1].item() / (3 * n) * mev, f"{tag}/n_atoms": n}
 
 
 # ------------------------------------------------------------------ main loop
@@ -374,15 +328,11 @@ def train(cfg: Config) -> None:
     def checkpoint():
         save_checkpoint(cfg, d, model, raw, opt, sched, scaler, dict(state))
 
-    force_rms, pos_rms = first.force_scale, first.pos_scale
-    ro_cfg = cfg.rollout
-    ro_norm = consistency_scale(ro_cfg.temperature, ro_cfg.dt) * force_rms ** 2
-    gen = torch.Generator(device=d.device)
+    force_rms = first.force_scale
     model.train()
     step = state["step"]
     t_last, atoms_since, data_wait = time.time(), 0, 0.0
-    # Since last log: [sum L2 err, sum |component err|, atoms, sum dH^2, sum dK^2, rollout molecules]
-    loss_acc = torch.zeros(6, dtype=torch.float64, device=d.device)
+    loss_acc = torch.zeros(3, dtype=torch.float64, device=d.device)  # [sum L2 err, sum |component err|, atoms] since last log
 
     while step < total_steps:
         ds = first if (state["epoch"] == 0 and state["batch"] == 0) else epoch_data(state["epoch"], state["batch"])
@@ -403,41 +353,20 @@ def train(cfg: Config) -> None:
 
             # Normalize by real atoms in the whole step, across micro-batches and ranks.
             n_atoms = d.all_reduce(torch.tensor(float(sum(b.n_atoms for b in micro)), device=d.device)).item()
-            use_rollout = ro_cfg.weight > 0 and step % ro_cfg.every == 0
             for i, b in enumerate(micro):
                 b = b.to(d.device)
                 last = i == accum - 1
                 sync = nullcontext() if last or not isinstance(model, torch.nn.parallel.DistributedDataParallel) else model.no_sync()
                 with sync:
-                    ro = None
-                    if use_rollout and b.n_atoms:
-                        mask = raw.build_mask(b.mol_id)
-                        gen.manual_seed(((cfg.train.seed * 1_000_003 + step) * 64 + i) * d.world + d.rank)
-                        with autocast(cfg, d):
-                            pred, energy = model(b.atomic_numbers, b.positions, b.charge, b.spin, b.mol_id,
-                                                 mask=mask, return_energy=True)
-                            ro = rollout_terms(cfg, model, raw, b, mask, pred, energy, force_rms, pos_rms, gen)
-                    else:
-                        with autocast(cfg, d):
-                            pred = model(b.atomic_numbers, b.positions, b.charge, b.spin, b.mol_id)
+                    with autocast(cfg, d):
+                        pred = model(b.atomic_numbers, b.positions, b.charge, b.spin, b.mol_id)
                     loss = force_loss(pred, b.forces, b.mol_id, n_atoms)
-                    total = loss
-                    if ro is not None:
-                        # Squared energy change per molecule, divided by the coefficients of its expansion
-                        # (kT dt^2) and force_rms^2, is the molecule's mass-weighted consistency sum
-                        # sum_i |F_i + dV/dr_i|^2 / m_i (force_rms units, amu). Summed over molecules and divided
-                        # by the step's atom count: a per-atom mean, weighted like the force loss.
-                        total = loss + ro_cfg.weight * ro["dH"].pow(2).sum() / (n_atoms * ro_norm)
                     # DDP/FSDP average gradients over ranks; multiply back to get the sum-normalized loss.
-                    scaler.scale(total * d.world).backward()
+                    scaler.scale(loss * d.world).backward()
                 with torch.no_grad():
                     loss_acc[0] += loss.detach().double() * n_atoms
                     loss_acc[1] += ((pred.detach() - b.forces).abs() * (b.mol_id >= 0).unsqueeze(-1)).sum().double()
                     loss_acc[2] += b.n_atoms
-                    if ro is not None:
-                        loss_acc[3] += ro["dH"].detach().double().pow(2).sum()
-                        loss_acc[4] += ro["dK"].detach().double().pow(2).sum()
-                        loss_acc[5] += len(ro["dH"])
             scaler.unscale_(opt)
             gnorm = torch.nn.utils.clip_grad_norm_(raw.parameters(), cfg.optim.grad_clip)
             scaler.step(opt)
@@ -460,12 +389,8 @@ def train(cfg: Config) -> None:
                     "atoms_per_s": atoms_since / dt,
                     # Fraction of wall time spent waiting for the data loader (near 1 = input-bound).
                     "data_wait_frac": data_wait / dt,
-                    # Model FLOPs, counting the rollout's extra forward+backward pass when enabled.
-                    "tflops": 6 * n_params * atoms_since * (1 + (ro_cfg.weight > 0) / ro_cfg.every) / dt / 1e12,
+                    "tflops": 6 * n_params * atoms_since / dt / 1e12,
                 }
-                if loss_acc[5] > 0:
-                    rec["train/rollout_dH_rms_mev"] = math.sqrt(loss_acc[3].item() / loss_acc[5].item()) * 1000
-                    rec["train/rollout_dK_rms_mev"] = math.sqrt(loss_acc[4].item() / loss_acc[5].item()) * 1000
                 if d.device.type == "cuda":
                     rec["mem_gb"] = torch.cuda.max_memory_allocated() / 1e9
                 emit(rec)
@@ -477,9 +402,9 @@ def train(cfg: Config) -> None:
                 t_last, atoms_since, data_wait = time.time(), 0, 0.0
 
             if step % cfg.train.eval_every == 0 or step == total_steps:
-                rec = {"step": step, **evaluate(cfg, d, model, raw, rotate=False)}
+                rec = {"step": step, **evaluate(cfg, d, model, rotate=False)}
                 if cfg.train.eval_rotate:
-                    rec.update(evaluate(cfg, d, model, raw, rotate=True))
+                    rec.update(evaluate(cfg, d, model, rotate=True))
                 emit(rec)
                 if d.main:
                     print(json.dumps(rec), flush=True)
