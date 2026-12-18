@@ -332,7 +332,8 @@ def train(cfg: Config) -> None:
     model.train()
     step = state["step"]
     t_last, atoms_since, data_wait = time.time(), 0, 0.0
-    loss_acc = torch.zeros(3, dtype=torch.float64, device=d.device)  # [sum L2 err, sum |component err|, atoms] since last log
+    # Since last log: [sum L2 err, sum |component err|, atoms, sum |target force| (= L2 err of predicting zero)]
+    loss_acc = torch.zeros(4, dtype=torch.float64, device=d.device)
 
     while step < total_steps:
         ds = first if (state["epoch"] == 0 and state["batch"] == 0) else epoch_data(state["epoch"], state["batch"])
@@ -367,6 +368,7 @@ def train(cfg: Config) -> None:
                     loss_acc[0] += loss.detach().double() * n_atoms
                     loss_acc[1] += ((pred.detach() - b.forces).abs() * (b.mol_id >= 0).unsqueeze(-1)).sum().double()
                     loss_acc[2] += b.n_atoms
+                    loss_acc[3] += torch.linalg.vector_norm(b.forces, dim=-1).sum().double()  # pads are zero
             scaler.unscale_(opt)
             gnorm = torch.nn.utils.clip_grad_norm_(raw.parameters(), cfg.optim.grad_clip)
             scaler.step(opt)
@@ -385,6 +387,8 @@ def train(cfg: Config) -> None:
                     "lr": float(sched.get_last_lr()[0]),
                     "train/force_l2_mev": (loss_acc[0] / loss_acc[2]).item() * force_rms * 1000,
                     "train/force_mae_mev": (loss_acc[1] / (3 * loss_acc[2])).item() * force_rms * 1000,
+                    # Error relative to predicting zero force on the same batches: 1 = on the zero-force plateau.
+                    "train/zero_ratio": (loss_acc[0] / loss_acc[3]).item(),
                     "grad_norm": float(gnorm), "loss_scale": scaler.get_scale() if scaler.is_enabled() else 1.0,
                     "atoms_per_s": atoms_since / dt,
                     # Fraction of wall time spent waiting for the data loader (near 1 = input-bound).

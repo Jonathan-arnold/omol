@@ -29,4 +29,6 @@ def test_train_deadline_resume(tmp_path, monkeypatch):
     assert recs[-1]["step"] == 6 and "val/force_l2_mev" in recs[-1]
     logged = [r for r in recs if "train/force_mae_mev" in r]
     assert logged and all(0 < r["train/force_mae_mev"] <= r["train/force_l2_mev"] for r in logged)
+    # The head starts at zero, so the model begins exactly at the zero-force baseline.
+    assert all(0.5 < r["train/zero_ratio"] < 1.5 for r in logged)
     assert (tmp_path / "run/DONE").exists()
