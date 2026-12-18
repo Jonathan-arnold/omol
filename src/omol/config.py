@@ -63,7 +63,7 @@ class TrainConfig:
 class RolloutConfig:
     """Energy-conservation loss: one velocity-Verlet step under the model's own forces, penalizing the
     change in H = V + K per molecule, where V is the model's potential head (never fit to energies)."""
-    weight: float = 0.0  # lambda on dH^2 / (kT dt^2 force_rms^2), i.e. on the consistency loss; 0 disables
+    weight: float = 0.0  # lambda on the per-atom consistency loss sum dH^2 / (kT dt^2 force_rms^2 N_atoms); 0 disables
     temperature: float = 300.0  # K, Maxwell-Boltzmann initial velocities
     dt: float = 0.5  # fs
     every: int = 1  # apply on every k-th optimizer step

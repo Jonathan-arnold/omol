@@ -404,9 +404,6 @@ def train(cfg: Config) -> None:
             # Normalize by real atoms in the whole step, across micro-batches and ranks.
             n_atoms = d.all_reduce(torch.tensor(float(sum(b.n_atoms for b in micro)), device=d.device)).item()
             use_rollout = ro_cfg.weight > 0 and step % ro_cfg.every == 0
-            if use_rollout:  # the rollout term is a mean over molecules of the whole step
-                n_mols = d.all_reduce(torch.tensor(float(sum(int(b.mol_id.max()) + 1 for b in micro if b.n_atoms)),
-                                                   device=d.device)).item()
             for i, b in enumerate(micro):
                 b = b.to(d.device)
                 last = i == accum - 1
@@ -427,9 +424,10 @@ def train(cfg: Config) -> None:
                     total = loss
                     if ro is not None:
                         # Squared energy change per molecule, divided by the coefficients of its expansion
-                        # (kT dt^2) and force_rms^2: the mass-weighted consistency loss sum_i |F_i + dV/dr_i|^2 / m_i
-                        # in force_rms units and amu, averaged over the step's molecules. Independent of T and dt.
-                        total = loss + ro_cfg.weight * ro["dH"].pow(2).sum() / (n_mols * ro_norm)
+                        # (kT dt^2) and force_rms^2, is the molecule's mass-weighted consistency sum
+                        # sum_i |F_i + dV/dr_i|^2 / m_i (force_rms units, amu). Summed over molecules and divided
+                        # by the step's atom count: a per-atom mean, weighted like the force loss.
+                        total = loss + ro_cfg.weight * ro["dH"].pow(2).sum() / (n_atoms * ro_norm)
                     # DDP/FSDP average gradients over ranks; multiply back to get the sum-normalized loss.
                     scaler.scale(total * d.world).backward()
                 with torch.no_grad():
