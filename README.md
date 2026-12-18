@@ -61,7 +61,7 @@ sbatch --gres=gpu:A40:2 --cpus-per-task=16 scripts/savio/train.sbatch configs/de
 Optional energy-conservation loss (`rollout.*`, off by default): the model gets a per-atom potential
 head V (never fit to energies), takes one velocity-Verlet step under its own forces from
 Maxwell-Boltzmann velocities, and penalizes the per-molecule change in H = V + K. Both heads train;
-no second derivatives are needed. Enable with `--set rollout.weight=0.1` (defaults: 300 K, dt 0.5 fs,
+no second derivatives are needed. The weight multiplies dH^2 / (kT dt^2 force_rms^2), i.e. the mass-weighted consistency loss sum_i |F_i + dV/dr_i|^2 / m_i (first order in dt), so it does not depend on T or dt. Enable with `--set rollout.weight=0.1` (defaults: 300 K, dt 0.5 fs,
 every step). Logs `train/rollout_dH_rms_mev`, `train/rollout_dK_rms_mev` (the kinetic change, i.e. the
 signal scale) and, at eval, `val/rollout_fp16_err_mev` (fp16-vs-fp32 error of dH: the noise floor).
 

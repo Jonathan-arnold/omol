@@ -30,7 +30,7 @@ from omol.config import Config, load_config
 from omol.data.batching import Batch, PackedBatches
 from omol.data.packed import PackedSplit
 from omol.model import ForceTransformer, count_params, force_loss
-from omol.rollout import verlet_energy_change
+from omol.rollout import consistency_scale, verlet_energy_change
 
 EXIT_REQUEUE = 3
 DTYPES = {"fp16": torch.float16, "bf16": torch.bfloat16, "fp32": torch.float32}
@@ -376,6 +376,7 @@ def train(cfg: Config) -> None:
 
     force_rms, pos_rms = first.force_scale, first.pos_scale
     ro_cfg = cfg.rollout
+    ro_norm = consistency_scale(ro_cfg.temperature, ro_cfg.dt) * force_rms ** 2
     gen = torch.Generator(device=d.device)
     model.train()
     step = state["step"]
@@ -425,8 +426,10 @@ def train(cfg: Config) -> None:
                     loss = force_loss(pred, b.forces, b.mol_id, n_atoms)
                     total = loss
                     if ro is not None:
-                        # Squared energy change per molecule (eV^2), averaged over the step's molecules.
-                        total = loss + ro_cfg.weight * ro["dH"].pow(2).sum() / n_mols
+                        # Squared energy change per molecule, divided by the coefficients of its expansion
+                        # (kT dt^2) and force_rms^2: the mass-weighted consistency loss sum_i |F_i + dV/dr_i|^2 / m_i
+                        # in force_rms units and amu, averaged over the step's molecules. Independent of T and dt.
+                        total = loss + ro_cfg.weight * ro["dH"].pow(2).sum() / (n_mols * ro_norm)
                     # DDP/FSDP average gradients over ranks; multiply back to get the sum-normalized loss.
                     scaler.scale(total * d.world).backward()
                 with torch.no_grad():

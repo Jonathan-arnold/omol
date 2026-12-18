@@ -33,6 +33,16 @@ MASSES = torch.tensor([
 ])  # Z = 0..99
 
 
+def consistency_scale(temperature: float, dt: float) -> float:
+    """Coefficient c with E_v[dH^2] = c * sum_i |F_i + dV/dr_i|^2 / m_i + O(dt^3) per molecule.
+
+    To first order dH = dt * sum_i (F_i + dV/dr_i) . v_i, and Maxwell-Boltzmann velocities give
+    E[v_i v_i^T] = kT / m_i (converted to (A/fs)^2). So dH^2 / c is the mass-weighted force/potential
+    consistency loss (eV/A)^2 / amu, with temperature and dt divided out. Units: eV^2 / ((eV/A)^2/amu).
+    """
+    return KB * temperature * EV_PER_AMU * dt * dt
+
+
 def per_molecule_sum(x: torch.Tensor, mol_id: torch.Tensor, n_mols: int) -> torch.Tensor:
     """Sum a per-atom quantity [B, L] over each molecule; mol_id is unique per molecule in the batch."""
     real = mol_id >= 0

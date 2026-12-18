@@ -4,7 +4,7 @@ import pytest
 import torch
 
 from omol.model import ForceTransformer, ModelConfig
-from omol.rollout import verlet_energy_change
+from omol.rollout import MASSES, consistency_scale, verlet_energy_change
 
 
 def _system(B=2, L=16, seed=0, dtype=torch.float64):
@@ -43,6 +43,18 @@ def test_nonconservative_error_is_first_order_and_larger():
     ratio = _dH_rms(rotational, 0.2) / _dH_rms(rotational, 0.1)
     assert ratio == pytest.approx(2, rel=0.15)
     assert _dH_rms(rotational, 0.5) > 100 * _dH_rms(harmonic, 0.5)
+
+
+def test_scaled_dH2_matches_consistency_loss():
+    # E[dH^2] / (kT dt^2) -> sum_i |F_i + dV/dr_i|^2 / m_i; rotational field has V = 0.
+    T, dt = 300.0, 0.01
+    z, pos, mol_id = _system(B=4000)
+    f0, e0 = rotational(pos)
+    out = verlet_energy_change(rotational, z, pos, mol_id, f0, e0, T, dt, torch.Generator().manual_seed(2))
+    real = (mol_id >= 0).unsqueeze(-1)
+    target = (f0.pow(2) / MASSES.to(pos)[z].unsqueeze(-1) * real).sum((1, 2))
+    ratio = (out["dH"].pow(2) / consistency_scale(T, dt)).mean() / target.mean()
+    assert ratio.item() == pytest.approx(1, rel=0.06)
 
 
 def test_loss_trains_both_heads():
