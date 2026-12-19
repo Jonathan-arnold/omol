@@ -4,6 +4,10 @@ Each atom is a token. Token embedding = element embedding + Linear(centered xyz)
 + charge embedding + spin embedding. No positional encoding (atoms are a set),
 no geometric attention bias, no equivariance: geometry enters only through the
 raw coordinates. Attention is restricted to atoms of the same molecule.
+
+Optional (ModelConfig.neighbor): also add the element and centered xyz of the atom's
+nearest neighbor, through their own embedding and projection, so that each token
+carries local geometry before any attention.
 """
 
 from __future__ import annotations
@@ -31,6 +35,7 @@ class ModelConfig:
     attn_impl: str = "flex"  # "flex" (block-sparse, CUDA) or "sdpa" (dense mask, any device)
     checkpoint: bool = False  # activation checkpointing per block
     init_std: float = 0.02
+    neighbor: bool = False  # add the nearest neighbor's element + position to each token
 
     @property
     def n_heads(self) -> int:
@@ -114,6 +119,17 @@ class Block(nn.Module):
         return x + self.mlp(self.norm2(x))
 
 
+@torch.no_grad()
+def nearest_neighbor(positions: torch.Tensor, mol_id: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """Index [B, L] of each atom's nearest other atom in its molecule, and a bool [B, L] that is
+    False where there is none (padding, single-atom molecules; the index is then meaningless)."""
+    # Exact differences: the default matrix-multiply shortcut loses precision at short distances.
+    dist = torch.cdist(positions, positions, compute_mode="donot_use_mm_for_euclid_dist")
+    allowed = (mol_id[:, :, None] == mol_id[:, None, :]) & (mol_id >= 0)[:, :, None]
+    allowed &= ~torch.eye(mol_id.shape[1], dtype=torch.bool, device=mol_id.device)
+    return dist.masked_fill(~allowed, float("inf")).argmin(-1), allowed.any(-1)
+
+
 class ForceTransformer(nn.Module):
     def __init__(self, cfg: ModelConfig):
         super().__init__()
@@ -123,6 +139,9 @@ class ForceTransformer(nn.Module):
         self.pos = nn.Linear(3, d, bias=False)
         self.charge = nn.Embedding(N_CHARGE, d)
         self.spin = nn.Embedding(N_SPIN, d)
+        if cfg.neighbor:
+            self.nbr_elem = nn.Embedding(N_ELEMENTS, d)
+            self.nbr_pos = nn.Linear(3, d, bias=False)
         self.blocks = nn.ModuleList(Block(cfg) for _ in range(cfg.n_layers))
         self.norm = RMSNorm(d)
         self.head = nn.Linear(d, 3, bias=False)
@@ -140,6 +159,20 @@ class ForceTransformer(nn.Module):
         # Coordinates arrive divided by the training set's coordinate RMS, so they are O(1) like the embeddings.
         nn.init.normal_(self.pos.weight, std=std)
         nn.init.zeros_(self.head.weight)
+
+    def lookup_tables(self) -> list[nn.Parameter]:
+        """Embedding tables: no weight decay, and excluded from the reported parameter count."""
+        tables = [self.elem.weight, self.charge.weight, self.spin.weight]
+        return tables + [self.nbr_elem.weight] if self.cfg.neighbor else tables
+
+    def neighbor_terms(self, atomic_numbers, positions, mol_id) -> tuple[torch.Tensor, torch.Tensor]:
+        """Nearest neighbor's element and position embeddings (zero for atoms without a neighbor)."""
+        idx, has = nearest_neighbor(positions.float(), mol_id)
+        has = has.unsqueeze(-1)
+        xyz = positions.float().gather(1, idx.unsqueeze(-1).expand(-1, -1, 3))
+        with torch.autocast(device_type=positions.device.type, enabled=False):  # fp32, as for the atom's own position
+            p = self.nbr_pos(xyz)
+        return self.nbr_elem(atomic_numbers.gather(1, idx)) * has, p * has
 
     def build_mask(self, mol_id: torch.Tensor):
         """Attention mask: atoms attend only within their molecule (pads attend to pads)."""
@@ -162,6 +195,9 @@ class ForceTransformer(nn.Module):
             p = self.pos(positions.float())
         x = self.elem(atomic_numbers) + p
         x = x + self.charge(charge) + self.spin(spin)
+        if self.cfg.neighbor:
+            nbr_elem, nbr_pos = self.neighbor_terms(atomic_numbers, positions, mol_id)
+            x = x + nbr_elem + nbr_pos
         for blk in self.blocks:
             if self.cfg.checkpoint and self.training:
                 x = checkpoint(blk, x, mask, use_reentrant=False)
@@ -171,10 +207,10 @@ class ForceTransformer(nn.Module):
 
 
 def count_params(model: nn.Module, non_embedding: bool = True) -> int:
-    """Parameter count. non_embedding excludes the element/charge/spin lookup tables."""
+    """Parameter count. non_embedding excludes the element/charge/spin (and neighbor element) lookup tables."""
     n = sum(p.numel() for p in model.parameters())
     if non_embedding and isinstance(model, ForceTransformer):
-        n -= sum(p.numel() for p in (model.elem.weight, model.charge.weight, model.spin.weight))
+        n -= sum(p.numel() for p in model.lookup_tables())
     return n
 
 

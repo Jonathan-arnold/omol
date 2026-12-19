@@ -151,3 +151,31 @@ def test_position_embedding_runs_in_fp32_under_autocast():
         model(torch.ones(B, L, dtype=torch.long), torch.randn(B, L, 3) * 10, torch.full((B, L), 16),
               torch.ones(B, L, dtype=torch.long), torch.zeros(B, L, dtype=torch.long))
     assert seen["dtype"] == torch.float32
+
+
+def test_nearest_neighbor_stays_in_molecule():
+    from omol.model import nearest_neighbor
+
+    # Molecule 0: atoms at x = 0, 1, 3. Molecule 1: one atom, right next to atom 0. Then padding.
+    pos = torch.tensor([[[0.0, 0, 0], [1, 0, 0], [3, 0, 0], [0.1, 0, 0], [0, 0, 0], [0, 0, 0]]])
+    idx, has = nearest_neighbor(pos, torch.tensor([[0, 0, 0, 1, -1, -1]]))
+    assert idx[0, :3].tolist() == [1, 0, 1]
+    assert has[0].tolist() == [True, True, True, False, False, False]
+
+
+def test_neighbor_gives_geometry_without_attention():
+    """With attention silenced, an atom's output depends on its neighbor only if model.neighbor is on."""
+    pos = torch.tensor([[[0.0, 0, 0], [1, 0, 0], [3, 0, 0]]])
+    moved = pos.clone()
+    moved[0, 1, 1] += 0.3  # move atom 0's nearest neighbor
+    z, zero, mol = torch.tensor([[6, 1, 8]]), torch.zeros(1, 3, dtype=torch.long), torch.zeros(1, 3, dtype=torch.long)
+    for neighbor in (False, True):
+        torch.manual_seed(0)
+        m = ForceTransformer(ModelConfig(d_model=64, n_layers=2, head_dim=32, attn_impl="sdpa", neighbor=neighbor))
+        torch.nn.init.normal_(m.head.weight)
+        for b in m.blocks:
+            torch.nn.init.zeros_(b.attn.out.weight)
+        a, b = (m(z, p, zero, zero, mol)[0, 0] for p in (pos, moved))
+        assert torch.equal(a, b) != neighbor
+        assert sum(p.numel() for p in m.lookup_tables()) == sum(
+            p.numel() for n, p in m.named_parameters() if n.split(".")[0] in ("elem", "charge", "spin", "nbr_elem"))

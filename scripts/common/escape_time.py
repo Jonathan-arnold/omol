@@ -70,10 +70,11 @@ def load_run(run: Path, window: int, hold: int, baseline: float) -> dict | None:
     info = json.loads((run / "info.json").read_text())
     cfg = (run / "config.yaml").read_text()
     lr = next(float(l.split(":")[1]) for l in cfg.splitlines() if l.strip().startswith("lr:"))
+    neighbor = any(l.strip() == "neighbor: true" for l in cfg.splitlines())
     esc = {t: escape_step(steps, y, t, hold) for t in THRESHOLDS}
     relapse = relapse_step(steps, y, esc[MAIN], MAIN, hold)
     status = "diverged" if diverged else "ok" if (run / "DONE").exists() else "unfinished"
-    return {"name": run.name, "params": info["params_non_embedding"], "lr": lr, "last": int(steps[-1]),
+    return {"name": run.name, "params": info["params_non_embedding"], "lr": lr, "neighbor": neighbor, "last": int(steps[-1]),
             "esc": esc, "relapse": relapse, "final": y[-1], "val": val, "status": status}
 
 
@@ -84,11 +85,11 @@ def fit_power_law(n: np.ndarray, t: np.ndarray) -> tuple[float, float]:
 
 
 def summarize(runs: list[dict]) -> None:
-    by_lr = defaultdict(lambda: defaultdict(list))
+    groups = defaultdict(lambda: defaultdict(list))
     for r in runs:
-        by_lr[r["lr"]][r["params"]].append(r)
-    for lr, sizes in sorted(by_lr.items()):
-        print(f"\nlr {lr:g}, escape step at ratio < {MAIN}")
+        groups[r["lr"], r["neighbor"]][r["params"]].append(r)
+    for (lr, neighbor), sizes in sorted(groups.items()):
+        print(f"\nlr {lr:g}{', nearest-neighbor tokens' if neighbor else ''}, escape step at ratio < {MAIN}")
         print(f"{'params':>8} {'escaped':>8} {'median':>8} {'min':>7} {'max':>7} {'std/mean':>9}")
         n, t, censored = [], [], False
         for p, rs in sorted(sizes.items()):
@@ -134,7 +135,7 @@ def main() -> None:
             print(f"skipping {path}: no training metrics")
         else:
             runs.append(r)
-    runs.sort(key=lambda r: (r["lr"], r["params"], r["name"]))
+    runs.sort(key=lambda r: (r["lr"], r["neighbor"], r["params"], r["name"]))
     print(f"{'run':<28} {'params':>7} {'lr':>7} " + " ".join(f"{'T<' + str(t):>7}" for t in THRESHOLDS)
           + f" {'relapse':>8} {'final':>6} {'val L2':>7}  status")
     for r in runs:

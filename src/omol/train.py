@@ -82,8 +82,9 @@ def build_model(cfg: Config, d: Dist):
         mp = MixedPrecisionPolicy(param_dtype=dtype, reduce_dtype=torch.float32)
         for blk in model.blocks:
             fully_shard(blk, mp_policy=mp)
-        # The position embedding stays fp32 (see ForceTransformer.forward).
-        fully_shard(model.pos, mp_policy=MixedPrecisionPolicy(param_dtype=torch.float32, reduce_dtype=torch.float32))
+        # The position embeddings stay fp32 (see ForceTransformer.forward).
+        for m in [model.pos] + ([model.nbr_pos] if cfg.model.neighbor else []):
+            fully_shard(m, mp_policy=MixedPrecisionPolicy(param_dtype=torch.float32, reduce_dtype=torch.float32))
         fully_shard(model, mp_policy=mp)
     if cfg.train.compile and d.device.type == "cuda":
         for blk in raw.blocks:
@@ -96,7 +97,7 @@ def build_model(cfg: Config, d: Dist):
 def build_optimizer(cfg: Config, raw: ForceTransformer):
     o = cfg.optim
     decay, no_decay = [], []
-    embeds = {id(raw.elem.weight), id(raw.charge.weight), id(raw.spin.weight)}
+    embeds = {id(p) for p in raw.lookup_tables()}
     for p in raw.parameters():
         (decay if p.ndim >= 2 and id(p) not in embeds else no_decay).append(p)
     groups = [{"params": decay, "weight_decay": o.weight_decay}, {"params": no_decay, "weight_decay": 0.0}]

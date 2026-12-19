@@ -49,6 +49,8 @@ def inspect(run: Path, rows: int = 8) -> None:
         "charge": model.charge(b.charge),
         "spin": model.spin(b.spin),
     }
+    if cfg.model.neighbor:
+        terms["nbr_elem"], terms["nbr_pos"] = model.neighbor_terms(b.atomic_numbers, b.positions, b.mol_id)
     x = sum(terms.values())
     print(f"\n=== {run.name}  (step {step}, {sum(p.numel() for p in model.parameters()) / 1e6:.1f}M params)")
     print("input term RMS:  " + "  ".join(f"{k}={rms(v, real):.3g}" for k, v in terms.items())
